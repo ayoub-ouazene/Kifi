@@ -1,0 +1,71 @@
+"""Public API for standalone Telegram MTProto and Reddit OAuth2 integrations."""
+
+from .exceptions import (
+    IntegrationConfigError,
+    IntegrationError,
+    RedditAPIError,
+    RedditIntegrationError,
+    RedditRateLimitError,
+    RedditTokenError,
+    TelegramAuthError,
+    TelegramIntegrationError,
+    TelegramRateLimitError,
+)
+from .reddit import (
+    RedditOAuth,
+    exchange_reddit_code,
+    fetch_reddit_pms,
+    get_reddit_auth_url,
+    get_reddit_user_profile,
+    refresh_reddit_token,
+)
+from .schemas import (
+    RedditPrivateMessage,
+    RedditTokenResponse,
+    RedditUserProfile,
+    TelegramAuthResult,
+    TelegramCodeSent,
+    TelegramDialog,
+    TelegramMessage,
+    TelegramUserInfo,
+)
+from .telegram import (
+    TelegramBridge,
+    fetch_telegram_history,
+    list_telegram_dialogs,
+    send_telegram_code,
+    verify_telegram_2fa,
+    verify_telegram_code,
+)
+
+__all__ = [
+    "IntegrationConfigError",
+    "IntegrationError",
+    "RedditAPIError",
+    "RedditIntegrationError",
+    "RedditOAuth",
+    "RedditPrivateMessage",
+    "RedditRateLimitError",
+    "RedditTokenError",
+    "RedditTokenResponse",
+    "RedditUserProfile",
+    "TelegramAuthError",
+    "TelegramAuthResult",
+    "TelegramBridge",
+    "TelegramCodeSent",
+    "TelegramDialog",
+    "TelegramIntegrationError",
+    "TelegramMessage",
+    "TelegramRateLimitError",
+    "TelegramUserInfo",
+    "exchange_reddit_code",
+    "fetch_reddit_pms",
+    "fetch_telegram_history",
+    "get_reddit_auth_url",
+    "get_reddit_user_profile",
+    "list_telegram_dialogs",
+    "refresh_reddit_token",
+    "send_telegram_code",
+    "verify_telegram_2fa",
+    "verify_telegram_code",
+]
