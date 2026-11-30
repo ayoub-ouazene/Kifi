@@ -26,14 +26,14 @@ jobs:
         working-directory: backend
         run: uv sync --frozen --python 3.11
 
-      # 1. Enforce style and docstrings for the backend package
+      # 1. Enforce style and docstrings for the backend packages
       - name: Lint and Check Docstrings (Ruff / pydocstyle)
         working-directory: backend
         run: |
-          uv run ruff check auth tests
-          uv run pydocstyle --convention=google auth
+          uv run ruff check auth integrations scripts tests
+          uv run pydocstyle --convention=google auth integrations scripts
 
       # 2. Run automated unit tests and enforce coverage
       - name: Run Pytest with Coverage
         working-directory: backend
-        run: uv run pytest --cov=auth --cov-fail-under=80 tests/
+        run: uv run pytest --cov=auth --cov=integrations --cov-fail-under=80 tests/
