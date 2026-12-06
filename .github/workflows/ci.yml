@@ -30,10 +30,10 @@ jobs:
       - name: Lint and Check Docstrings (Ruff / pydocstyle)
         working-directory: backend
         run: |
-          uv run ruff check auth integrations scripts tests
-          uv run pydocstyle --convention=google auth integrations scripts
+          uv run ruff check auth integrations rag_bridge scripts tests
+          uv run pydocstyle --convention=google auth integrations rag_bridge scripts
 
       # 2. Run automated unit tests and enforce coverage
       - name: Run Pytest with Coverage
         working-directory: backend
-        run: uv run pytest --cov=auth --cov=integrations --cov-fail-under=80 tests/
+        run: uv run pytest --cov=auth --cov=integrations --cov=rag_bridge --cov-fail-under=80 tests/
