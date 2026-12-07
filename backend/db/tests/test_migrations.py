@@ -1,4 +1,4 @@
-"""Tests verifying that Alembic migrations upgrade and downgrade cleanly.
+"""Tests verifying that Alembic migrations upgrade, check, and downgrade cleanly.
 
 Uses a temporary on-disk SQLite database so Alembic's async engine runner can
 open, migrate, inspect, and tear down the schema without a PostgreSQL server.
@@ -24,8 +24,6 @@ def _make_alembic_config(db_path: Path) -> Config:
         Configured :class:`~alembic.config.Config` instance.
     """
     cfg = Config(_ALEMBIC_INI)
-    # Override script_location to an absolute path so tests pass regardless
-    # of the working directory pytest was invoked from.
     cfg.set_main_option(
         "script_location",
         str(Path(__file__).resolve().parent.parent / "migrations"),
@@ -34,29 +32,50 @@ def _make_alembic_config(db_path: Path) -> Config:
     return cfg
 
 
-def test_migration_upgrade_and_downgrade(tmp_path, monkeypatch):
-    """Running upgrade head creates all 3 tables; downgrade base drops them."""
+def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
+    """Upgrade to head, check zero drift, downgrade -1, re-upgrade, downgrade base."""
     db_file = tmp_path / "test_mig.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file}")
 
     cfg = _make_alembic_config(db_file)
 
-    # Upgrade to head.
+    # 1. Upgrade through both revisions to head.
     command.upgrade(cfg, "head")
 
     sync_engine = create_engine(f"sqlite:///{db_file}")
-    tables = set(inspect(sync_engine).get_table_names())
+    tables_head = set(inspect(sync_engine).get_table_names())
     sync_engine.dispose()
 
-    assert {"users", "workspaces", "personas", "alembic_version"} <= tables
+    assert {
+        "users",
+        "personas",
+        "accounts",
+        "messages",
+        "alembic_version",
+    } <= tables_head
+    assert "workspaces" not in tables_head
 
-    # Downgrade back to base.
+    # 2. Verify Alembic detects zero schema drift against Base.metadata.
+    command.check(cfg)
+
+    # 3. Downgrade one revision (restores workspaces, drops accounts/messages).
+    command.downgrade(cfg, "-1")
+
+    sync_engine = create_engine(f"sqlite:///{db_file}")
+    tables_rev1 = set(inspect(sync_engine).get_table_names())
+    sync_engine.dispose()
+
+    assert {"users", "workspaces", "personas"} <= tables_rev1
+    assert "accounts" not in tables_rev1
+    assert "messages" not in tables_rev1
+
+    # 4. Re-upgrade to head, then downgrade all the way to base.
+    command.upgrade(cfg, "head")
     command.downgrade(cfg, "base")
 
     sync_engine = create_engine(f"sqlite:///{db_file}")
-    tables_after = set(inspect(sync_engine).get_table_names())
+    tables_base = set(inspect(sync_engine).get_table_names())
     sync_engine.dispose()
 
-    assert "users" not in tables_after
-    assert "workspaces" not in tables_after
-    assert "personas" not in tables_after
+    for table in ("users", "workspaces", "personas", "accounts", "messages"):
+        assert table not in tables_base
