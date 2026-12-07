@@ -1,26 +1,35 @@
 """SQLAlchemy 2.0 ORM models for the Kifi platform.
 
-Three core entities:
-- ``User``      – application-level identity, supports SSO (no password_hash) and local auth.
-- ``Workspace`` – tenant boundary owned by a single user; isolates personas.
-- ``Persona``   – an AI persona trained on a user's conversation data.
+Four core entities forming a strict tenant hierarchy:
+- ``User``    – application-level identity, supports SSO (no password_hash),
+                local auth, and prepaid DZD wallet balance.
+- ``Persona`` – an AI persona owned directly by a ``User``.
+- ``Account`` – a connected source account (IG, FB, Telegram, WhatsApp, Reddit)
+                belonging to a ``Persona``.
+- ``Message`` – an individual extracted message belonging to an ``Account``.
 
-Cascade deletes flow User → Workspace → Persona so a single account purge removes all
-child records in one transaction.  UUID primary keys are used throughout so they can be
-embedded directly as vector metadata keys (``user_id``, ``persona_id``).
+Cascade deletes flow User → Persona → Account → Message so a single account
+purge removes all child records in one transaction.  UUID primary keys are
+used for ``User``, ``Persona``, and ``Account`` so IDs can be embedded directly
+as vector metadata keys (``user_id``, ``persona_id``).
 """
 
 import enum
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     Enum,
     ForeignKey,
     Index,
+    Integer,
+    Numeric,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -64,7 +73,7 @@ class SourcePlatform(str, enum.Enum):
     Attributes:
         instagram: Instagram direct-message export.
         facebook: Facebook Messenger export.
-        telegram: Telegram export (result.json).
+        telegram: Telegram export (result.json or MTProto).
         whatsapp: WhatsApp chat export (.txt inside a ZIP).
         reddit: Reddit private-message export.
     """
@@ -107,13 +116,15 @@ class User(Base):
     Attributes:
         id: UUID primary key.
         email: Unique, indexed, nullable only for future headless flows.
-        password_hash: Bcrypt hash; ``None`` for SSO users.
+        password_hash: Password hash; ``None`` for SSO users.
         auth_provider: How the account was created.
         provider_user_id: Stable ID from the OAuth provider; ``None`` for local users.
+        g_balance: Prepaid DZD wallet balance.
+        is_premium: Whether the user holds an active premium subscription.
         is_active: Soft-disable flag; inactive users cannot authenticate.
         created_at: Row creation timestamp (UTC).
         updated_at: Row last-update timestamp (UTC).
-        workspaces: Child workspaces owned by this user.
+        personas: Child personas owned by this user.
     """
 
     __tablename__ = "users"
@@ -132,11 +143,119 @@ class User(Base):
         nullable=True,
     )
     auth_provider: Mapped[AuthProvider] = mapped_column(
-        Enum(AuthProvider, name="auth_provider_enum"),
+        Enum(AuthProvider, name="auth_provider_enum", validate_strings=True),
         nullable=False,
     )
     provider_user_id: Mapped[str | None] = mapped_column(
         String(255),
+        nullable=True,
+    )
+    g_balance: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+    )
+    is_premium: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+        onupdate=_now,
+    )
+
+    personas: Mapped[list["Persona"]] = relationship(
+        "Persona",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (
+        Index("ix_users_email", "email"),
+        Index("ix_users_auth_provider", "auth_provider"),
+    )
+
+    def __repr__(self) -> str:
+        """Return a developer-readable representation.
+
+        Returns:
+            String with id, email, and provider.
+        """
+        return f"<User id={self.id} email={self.email!r} provider={self.auth_provider}>"
+
+
+class Persona(Base):
+    """AI persona owned directly by a user.
+
+    The ``user_id`` and ``id`` serve as the tenant keys embedded in the vector
+    database metadata (``user_id``, ``persona_id``).
+
+    Attributes:
+        id: UUID primary key; also used as ``persona_id`` in vector metadata.
+        user_id: FK to ``users.id``; indexed.
+        name: Human-readable persona label (unique per user).
+        description: Optional free-text description of the persona.
+        status: Current lifecycle stage of the indexing pipeline.
+        limit_balance: Spending cap allocated to this persona (DZD).
+        consumption: Cumulative metered consumption for this persona (DZD).
+        api_key_hash: SHA-256 hex digest of the persona's Developer API key.
+        is_active: Soft-disable flag for the persona.
+        created_at: Row creation timestamp (UTC).
+        updated_at: Row last-update timestamp (UTC).
+        user: Parent ``User`` relationship.
+        accounts: Connected source accounts linked to this persona.
+    """
+
+    __tablename__ = "personas"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+    description: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    status: Mapped[PersonaStatus] = mapped_column(
+        Enum(PersonaStatus, name="persona_status_enum", validate_strings=True),
+        nullable=False,
+        default=PersonaStatus.pending,
+    )
+    limit_balance: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+    )
+    consumption: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+    )
+    api_key_hash: Mapped[str | None] = mapped_column(
+        String(64),
+        unique=True,
         nullable=True,
     )
     is_active: Mapped[bool] = mapped_column(
@@ -156,154 +275,172 @@ class User(Base):
         onupdate=_now,
     )
 
-    workspaces: Mapped[list["Workspace"]] = relationship(
-        "Workspace",
-        back_populates="owner",
-        cascade="all, delete-orphan",
-        passive_deletes=True,
-    )
-
-    __table_args__ = (
-        Index("ix_users_email", "email"),
-        Index("ix_users_auth_provider", "auth_provider"),
-    )
-
-    def __repr__(self) -> str:
-        """Return a developer-readable representation.
-
-        Returns:
-            String with id, email, and provider.
-        """
-        return f"<User id={self.id} email={self.email!r} provider={self.auth_provider}>"
-
-
-class Workspace(Base):
-    """Tenant boundary that groups personas under one owner.
-
-    Every workspace belongs to exactly one ``User``.  Cascading the delete from
-    ``User`` removes all workspaces and their nested personas automatically.
-
-    Attributes:
-        id: UUID primary key.
-        owner_id: FK to ``users.id``; indexed for fast per-user queries.
-        name: Human-readable workspace label (not globally unique).
-        created_at: Row creation timestamp (UTC).
-        owner: Parent ``User`` relationship.
-        personas: Child personas belonging to this workspace.
-    """
-
-    __tablename__ = "workspaces"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        primary_key=True,
-        default=uuid.uuid4,
-    )
-    owner_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    name: Mapped[str] = mapped_column(
-        String(255),
-        nullable=False,
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        default=_now,
-    )
-
-    owner: Mapped["User"] = relationship(
+    user: Mapped["User"] = relationship(
         "User",
-        back_populates="workspaces",
-    )
-    personas: Mapped[list["Persona"]] = relationship(
-        "Persona",
-        back_populates="workspace",
-        cascade="all, delete-orphan",
-        passive_deletes=True,
-    )
-
-    __table_args__ = (Index("ix_workspaces_owner_id", "owner_id"),)
-
-    def __repr__(self) -> str:
-        """Return a developer-readable representation.
-
-        Returns:
-            String with id, name, and owner_id.
-        """
-        return f"<Workspace id={self.id} name={self.name!r} owner_id={self.owner_id}>"
-
-
-class Persona(Base):
-    """AI persona trained on a specific source of conversation data.
-
-    The ``workspace_id`` and ``id`` are the keys embedded in the vector
-    database metadata as ``user_id`` (via workspace owner) and ``persona_id``.
-
-    Attributes:
-        id: UUID primary key; also used as ``persona_id`` in vector metadata.
-        workspace_id: FK to ``workspaces.id``; indexed.
-        name: Human-readable persona label.
-        source_platform: Origin platform of the training data.
-        status: Current lifecycle stage of the indexing pipeline.
-        created_at: Row creation timestamp (UTC).
-        updated_at: Row last-update timestamp (UTC).
-        workspace: Parent ``Workspace`` relationship.
-    """
-
-    __tablename__ = "personas"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        primary_key=True,
-        default=uuid.uuid4,
-    )
-    workspace_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    name: Mapped[str] = mapped_column(
-        String(255),
-        nullable=False,
-    )
-    source_platform: Mapped[SourcePlatform] = mapped_column(
-        Enum(SourcePlatform, name="source_platform_enum"),
-        nullable=False,
-    )
-    status: Mapped[PersonaStatus] = mapped_column(
-        Enum(PersonaStatus, name="persona_status_enum"),
-        nullable=False,
-        default=PersonaStatus.pending,
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        default=_now,
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        default=_now,
-        onupdate=_now,
-    )
-
-    workspace: Mapped["Workspace"] = relationship(
-        "Workspace",
         back_populates="personas",
     )
+    accounts: Mapped[list["Account"]] = relationship(
+        "Account",
+        back_populates="persona",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     __table_args__ = (
-        Index("ix_personas_workspace_id", "workspace_id"),
+        Index("ix_personas_user_id", "user_id"),
         Index("ix_personas_status", "status"),
-        UniqueConstraint("workspace_id", "name", name="uq_personas_workspace_name"),
+        UniqueConstraint("user_id", "name", name="uq_personas_user_name"),
     )
 
     def __repr__(self) -> str:
         """Return a developer-readable representation.
 
         Returns:
-            String with id, name, platform, and status.
+            String with id, name, user_id, and status.
         """
         return (
             f"<Persona id={self.id} name={self.name!r}"
-            f" platform={self.source_platform} status={self.status}>"
+            f" user_id={self.user_id} status={self.status}>"
+        )
+
+
+class Account(Base):
+    """Connected source account attached to a persona.
+
+    Represents an imported archive or live account connection on a social
+    platform.
+
+    Attributes:
+        acc_id: UUID primary key.
+        persona_id: FK to ``personas.id``; indexed.
+        source: Source platform (instagram, facebook, telegram, whatsapp, reddit).
+        acc_name: Account handle or display label on the source platform.
+        zip_path: Optional reference path for an uploaded archive (parser is in-memory).
+        created_at: Row creation timestamp (UTC).
+        persona: Parent ``Persona`` relationship.
+        messages: Extracted messages belonging to this account.
+    """
+
+    __tablename__ = "accounts"
+
+    acc_id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    persona_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("personas.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source: Mapped[SourcePlatform] = mapped_column(
+        Enum(SourcePlatform, name="source_platform_enum", validate_strings=True),
+        nullable=False,
+    )
+    acc_name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+    zip_path: Mapped[str | None] = mapped_column(
+        String(512),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+    )
+
+    persona: Mapped["Persona"] = relationship(
+        "Persona",
+        back_populates="accounts",
+    )
+    messages: Mapped[list["Message"]] = relationship(
+        "Message",
+        back_populates="account",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (Index("ix_accounts_persona_id", "persona_id"),)
+
+    def __repr__(self) -> str:
+        """Return a developer-readable representation.
+
+        Returns:
+            String with acc_id, source, and acc_name.
+        """
+        return f"<Account acc_id={self.acc_id} source={self.source} acc_name={self.acc_name!r}>"
+
+
+class Message(Base):
+    """Individual extracted message belonging to a connected source account.
+
+    Attributes:
+        message_id: Auto-incrementing 64-bit integer primary key.
+        acc_id: FK to ``accounts.acc_id``; indexed.
+        conversation_id: Platform-specific thread identifier; indexed.
+        sender_name: Display name of the message sender.
+        is_from_user: ``True`` if authored by the persona's owner, ``False`` otherwise.
+        message: Raw or sanitized message body text.
+        sent_at: Timestamp when the message was sent (timezone-aware).
+        is_selected: Whether the user selected this message for persona training.
+        account: Parent ``Account`` relationship.
+    """
+
+    __tablename__ = "messages"
+
+    message_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    acc_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("accounts.acc_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+    sender_name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+    is_from_user: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+    )
+    message: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+    is_selected: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+    )
+
+    account: Mapped["Account"] = relationship(
+        "Account",
+        back_populates="messages",
+    )
+
+    __table_args__ = (
+        Index("ix_messages_acc_id", "acc_id"),
+        Index("ix_messages_conversation_id", "conversation_id"),
+        Index("ix_messages_acc_conv_sent", "acc_id", "conversation_id", "sent_at"),
+    )
+
+    def __repr__(self) -> str:
+        """Return a developer-readable representation.
+
+        Returns:
+            String with message_id, acc_id, and conversation_id.
+        """
+        return (
+            f"<Message message_id={self.message_id} acc_id={self.acc_id}"
+            f" conversation_id={self.conversation_id!r}>"
         )
