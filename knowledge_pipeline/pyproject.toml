@@ -8,12 +8,18 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
-    "loguru>=0.8.0",
+    "loguru>=0.7.2",
+    "qdrant-client>=1.12",
     "zenml>=0.99.0",
 ]
 
 [project.scripts]
 kifi-knwolegde-pipeline = "kifi_knwolegde_pipeline:main"
+
+[project.optional-dependencies]
+embeddings = [
+    "fastembed>=0.5",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]

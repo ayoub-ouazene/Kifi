@@ -1,15 +1,36 @@
 from zenml import pipeline
-from steps import query_data_warehouse , chunk , clean , embed 
+
+from kifi_knwolegde_pipeline.steps.chunk import chunk_messages
+from kifi_knwolegde_pipeline.steps.clean import clean_messages
+from kifi_knwolegde_pipeline.steps.embed import embed_chunks
+from kifi_knwolegde_pipeline.steps.load import load_to_vector_db
+
+# TODO(data-warehouse ticket): this step does not exist yet in this repo.
+from kifi_knwolegde_pipeline.steps.query_data_warehouse import query_data_warehouse
 
 
+@pipeline
+def feature_engineering(
+    user_name: str,
+    user_id: str,
+    persona_id: str,
+    source_platform: str,
+    wait_for: str | list[str] | None = None,
+) -> list[str]:
+    """Raw chats -> cleaned -> anchor/reply chunks -> embeddings -> Qdrant.
 
-@pipeline 
-def feature_engineering (user_name:str,wait_for:str|list[str]|None=None)->list[str]:
-    
-    
-    raw_messages = query_data_warehouse.query_data_warehouse([user_name])
-    cleaned_documents = clean.clean_messages(raw_messages)
-    chunks = chunk.chunk_messages(cleaned_documents, user_name)
-    embeded_chunks = embed.embed_and_store(chunks)
-    
-    return embeded_chunks.invocation_id
+    ``user_name`` is the owner's display name in the export (used to recognise
+    their replies); ``user_id`` / ``persona_id`` / ``source_platform`` are the
+    backend ids stamped on every vector for tenant isolation.
+    """
+    raw_messages = query_data_warehouse([user_name])
+    cleaned_documents = clean_messages(raw_messages)
+    chunks = chunk_messages(
+        cleaned_documents,
+        owner_name=user_name,
+        user_id=user_id,
+        persona_id=persona_id,
+        source_platform=source_platform,
+    )
+    embedded_chunks = embed_chunks(chunks)
+    return load_to_vector_db(embedded_chunks)
