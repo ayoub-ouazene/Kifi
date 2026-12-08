@@ -15,13 +15,12 @@ nothing but ``pytest``.
 Layout
 ------
 * ``TestFixMojibake`` / ``TestShouldDropContent`` / ``TestCleanTextContent`` /
-  ``TestMergeGroup``      -> the four private helpers, in isolation.
+  ``TestMergeGroup`` / ``TestRedactSensitive`` -> the private helpers, in isolation.
 * ``TestDocumentFilters`` / ``TestMessageProcessing`` / ``TestMerging`` /
   ``TestMojibakeInPipeline`` / ``TestDocumentHandling`` / ``TestStepMetadata``
   / ``TestEndToEnd``      -> the ``clean_messages`` step itself.
-* ``TestKnownLimitations`` -> behaviour that looks unintended today. Those
-  tests pin what the code *currently* does so a change is noticed; if you fix
-  the underlying behaviour, update or delete the matching test.
+* ``TestFixedRegressions`` -> bugs that were once pinned as known limitations
+  and are now fixed; kept so they don't come back.
 """
 
 from __future__ import annotations
@@ -289,14 +288,31 @@ DROP_CASES = [
     P("bl-attachment-mojibake", "Vous avez envoyÃ© une piÃ¨ce jointe."),
     P("bl-attachment-fr", "Vous avez envoyé une pièce jointe."),
     P("bl-audio-call-ended", "Audio call ended"),
-    P("bl-phone-number", "00799999004417259635"),
-    P("bl-nonoletop", "nonoletop2.2"),
     P("bl-missed-video-chat", "You missed a video chat"),
     P("bl-liked-a-message", "Liked a message"),
     P("bl-padded", "  Liked a message  "),
     P("bl-quoted", '"Audio call ended"'),
     P("bl-with-edited-marker", "Liked a message (edited)"),
-    # -- "Reacted <x> to your message" --------------------------------------
+    # -- system notices in all three export locales (EN / FR / AR) -----------
+    P("en-attachment", "You sent an attachment."),
+    P("en-missed-audio-call", "You missed an audio call"),
+    P("en-video-call-ended", "Video call ended"),
+    P("fr-liked", "A aimé un message"),
+    P("fr-audio-call-ended", "Appel audio terminé"),
+    P("fr-missed-video-call", "Vous avez manqué un appel vidéo"),
+    P("ar-attachment", "لقد أرسلت مرفقًا."),
+    P("ar-attachment-no-period", "لقد أرسلت مرفقًا"),
+    P("ar-attachment-named", "سارة أرسلت مرفقًا."),
+    P("ar-liked", "أعجب برسالة"),
+    P("ar-audio-call-ended", "انتهت المكالمة الصوتية"),
+    P("ar-missed-call", "مكالمة فائتة"),
+    P("ar-missed-video-call", "مكالمة فيديو فائتة"),
+    P("ar-missed-audio-call", "فاتتك مكالمة صوتية"),
+    P("ar-mojibake-attachment", garble("لقد أرسلت مرفقًا.")),
+    # -- "Reacted <x> to your message" (and FR / AR) -------------------------
+    P("fr-reacted", "A réagi ❤ à votre message"),
+    P("fr-reacted-no-emoji", "A réagi à votre message"),
+    P("ar-reacted", "تفاعل بـ ❤ مع رسالتك"),
     P("reacted-heart", "Reacted ❤ to your message"),
     P("reacted-emoji-trailing-space", "Reacted 😂 to your message "),
     P("reacted-mojibake-emoji", "Reacted " + garble("😂") + " to your message"),
@@ -315,18 +331,29 @@ DROP_CASES = [
     P("link-inside-sentence", "check this out www.example.com now"),
     P("link-after-text", "see https://a.b for details"),
     P("link-quoted", 'Look: "https://x.y"'),
+    P("link-uppercase-scheme", "HTTPS://EXAMPLE.COM"),
+    P("link-uppercase-www", "Visit WWW.EXAMPLE.COM"),
     # -- attachment notices ---------------------------------------------------
     P("attach-named-fr", "Ayoub a envoyé une pièce jointe."),
     P("attach-named-mojibake", "Ayoub a envoyÃ© une piÃ¨ce jointe."),
     P("attach-multiword-name", "Sarah Ben Ali a envoyé une pièce jointe."),
     P("attach-suffix-only", "a envoyé une pièce jointe."),
-    # -- audio call notices ---------------------------------------------------
+    P("attach-named-en", "Ayoub sent an attachment."),
+    # -- call notices ---------------------------------------------------------
     P("audio-call-named", "Ayoub started an audio call"),
     P("audio-call-suffix-only", "started an audio call"),
-    # -- gmail addresses ------------------------------------------------------
+    P("video-call-named-en", "Ayoub started a video call"),
+    P("audio-call-named-fr", "Ayoub a démarré un appel audio"),
+    P("audio-call-named-ar", "أيوب بدأ مكالمة صوتية"),
+    # -- messages that are nothing but PII / profanity -----------------------
+    # (a message that also has real text is kept with the PII redacted)
+    P("rip-number", "00799999004417259635"),
     P("gmail-plain", "foo@gmail.com"),
-    P("gmail-in-sentence", "write me at foo@gmail.com please"),
-    P("gmail-domain-only", "@gmail.com"),
+    P("email-mixed-case", "Foo@Gmail.com"),
+    P("email-yahoo", "foo@yahoo.com"),
+    P("phone-only", "0550 12 34 56"),
+    P("phone-intl-only", "+213 550 12 34 56"),
+    P("profanity-only", "fuck"),
 ]
 
 KEEP_CASES = [
@@ -356,7 +383,7 @@ KEEP_CASES = [
     P("missed-video-chat-today", "You missed a video chat today"),
     P("audio-call-partial", "Audio call"),
     P("attachment-no-period", "Vous avez envoyé une pièce jointe"),
-    P("nonoletop-extended", "nonoletop2.2 lol"),
+    P("ar-call-word-alone", "مكالمة"),
     # -- near-misses of "Reacted ... to your message" -------------------------
     P("reacted-not-at-start", "I Reacted ❤ to your message"),
     P("reacted-lowercase", "reacted ❤ to your message"),
@@ -369,10 +396,18 @@ KEEP_CASES = [
     P("www-word", "www"),
     P("domain-without-scheme", "example.com"),
     P("ftp-link", "ftp://example.com"),
-    # -- near-misses of the gmail rule ---------------------------------------
-    P("yahoo", "foo@yahoo.com"),
+    P("awww-is-not-www", "awww. so cute"),
+    # -- PII inside a real message: kept (and redacted later, not dropped) ---
+    P("email-in-sentence", "write me at foo@gmail.com please"),
+    P("phone-in-sentence", "call me on 0550123456"),
+    P("domain-fragment", "@gmail.com"),
     P("gmail-without-at", "gmail.com"),
     P("gmail-word", "gmail"),
+    # -- Arabizi: digits inside words are letters, not PII -------------------
+    P("arabizi-3lach", "3lach ma jitch?"),
+    P("arabizi-m9iyo9", "rani m9iyo9 bzaf"),
+    P("arabizi-5oya", "wach 5oya"),
+    P("price", "20000 DA"),
     # -- near-misses of the suffix rules --------------------------------------
     P("audio-call-then-more", "started an audio call yesterday"),
     P("attachment-suffix-no-period", "Ayoub a envoyé une pièce jointe"),
@@ -436,6 +471,11 @@ class TestCleanTextContent:
             P("run-of-spaces", "a     b", "a  b"),
             P("run-of-newlines", "a\n\n\n\nb", "a\n\nb"),
             P("multiline-untouched", "line1\nline2", "line1\nline2"),
+            # -- digits are never collapsed (amounts, phone numbers) ---------------
+            P("twenty-thousand", "20000 DA", "20000 DA"),
+            P("one-million", "1000000", "1000000"),
+            P("arabic-indic-digits", "١٠٠٠٠", "١٠٠٠٠"),
+            P("digits-next-to-letter-run", "10000 nooooo", "10000 noo"),
             # -- the sub-steps feed each other (quotes/(edited) go first) ---------
             P("quotes-removed-before-collapse", 'h"h"h"h', "hh"),
             P("edited-removed-before-collapse", "ll(edited)ll", "ll"),
@@ -536,6 +576,119 @@ class TestMergeGroup:
         snapshot = copy.deepcopy(group)
         clean._merge_group(group, "Bob")
         assert group == snapshot
+
+
+# ===========================================================================
+# _redact_sensitive (PII + profanity -> placeholder tokens)
+# ===========================================================================
+class TestRedactSensitive:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            # -- Algerian phone numbers -------------------------------------------
+            P("mobile-05", "call me on 0550123456", "call me on [PHONE]"),
+            P("mobile-06-spaces", "0661 23 45 67", "[PHONE]"),
+            P("mobile-07-dashes", "0770-12-34-56", "[PHONE]"),
+            P("mobile-dots", "0550.12.34.56", "[PHONE]"),
+            P("mobile-grouped", "0550 123 456", "[PHONE]"),
+            P("intl-plus", "+213 550 12 34 56", "[PHONE]"),
+            P("intl-plus-compact", "+213550123456", "[PHONE]"),
+            P("intl-00", "00213 661 234 567", "[PHONE]"),
+            P("intl-with-0", "+213 (0) 550 12 34 56", "[PHONE]"),
+            P("phone-in-arabic-text", "عيطلي 0550123456 من فضلك", "عيطلي [PHONE] من فضلك"),
+            # -- CCP / RIP --------------------------------------------------------
+            P("rip-compact", "00799999004417259635", "[RIP]"),
+            P("rip-grouped", "007 99999 0044172596 35", "[RIP]"),
+            P("rip-in-sentence", "rip ta3i 00799999004417259635", "rip ta3i [RIP]"),
+            P("ccp-keyword", "CCP: 0012345678 clé 45", "CCP: [CCP]"),
+            P("ccp-keyword-no-key", "ccp 12345678", "ccp [CCP]"),
+            P("ccp-cle", "0012345678 clé 45", "[CCP]"),
+            P("ccp-slash", "12345678/90", "[CCP]"),
+            # -- national IDs / passports / cards ---------------------------------
+            P("nin-18-digits", "nin ta3i 109876543210987654", "nin ta3i [ID]"),
+            P("cin-keyword", "CIN: 123456789", "CIN: [ID]"),
+            P("passport-keyword", "passeport n° 198765432", "passeport n° [ID]"),
+            P("passport-en", "passport number AB1234567", "passport number [ID]"),
+            P("arabic-id", "رقم التعريف 123456789", "رقم التعريف [ID]"),
+            P("card-grouped", "4111 1111 1111 1111", "[CARD]"),
+            P("card-compact", "4111111111111111", "[CARD]"),
+            # -- passwords / credentials ----------------------------------------------
+            P("password-colon", "password: hunter2", "password: [PASSWORD]"),
+            P("password-is", "my password is S3cr3t!", "my password is [PASSWORD]"),
+            P("mdp", "mdp azerty123", "mdp [PASSWORD]"),
+            P("mot-de-passe", "le mot de passe c'est abc123", "le mot de passe c'est [PASSWORD]"),
+            P("pin-colon", "pin: 1234", "pin: [PASSWORD]"),
+            P("arabic-password", "كلمة السر 12345", "كلمة السر [PASSWORD]"),
+            # -- e-mails (any provider, any case) ---------------------------------
+            P("gmail", "foo@gmail.com", "[EMAIL]"),
+            P("yahoo", "write me at foo@yahoo.com", "write me at [EMAIL]"),
+            P("hotmail-mixed-case", "Ali.B+tag@Hotmail.FR ok", "[EMAIL] ok"),
+            P("email-with-digits-not-a-phone", "0550123456@gmail.com", "[EMAIL]"),
+            # -- profanity (Darija / Arabizi, French, English) --------------------
+            P("arabizi-9a7ba", "ya 9a7ba", "ya [PROFANITY]"),
+            P("arabizi-l9a7ba", "wlid l9a7ba", "wlid [PROFANITY]"),
+            P("arabizi-zebi", "zebi 3lik", "[PROFANITY] 3lik"),
+            P("arabizi-nikomok", "NIKOMOK", "[PROFANITY]"),
+            P("arabic-script", "يا قحبة", "يا [PROFANITY]"),
+            P("french", "espèce de connard", "espèce de [PROFANITY]"),
+            P("french-phrase", "nique ta mère", "[PROFANITY]"),
+            P("french-fdp", "ce fdp", "ce [PROFANITY]"),
+            P("english", "what the fuck man", "what the [PROFANITY] man"),
+            P("english-suffix", "fucking hell", "[PROFANITY] hell"),
+        ],
+    )
+    def test_redacts(self, raw, expected):
+        assert clean._redact_sensitive(raw) == expected
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # Arabizi: digits are letters inside words, never PII
+            P("arabizi-3lach", "3lach ma jitch"),
+            P("arabizi-m9iyo9", "rani m9iyo9"),
+            P("arabizi-5oya", "wach 5oya"),
+            P("arabizi-7mar", "7mar w 9alb"),
+            P("arabizi-numbers-mix", "3ndi 2 khawa w 5 sghar"),
+            # numbers that are not PII
+            P("price", "20000 DA"),
+            P("big-price", "1000000 dinars"),
+            P("year", "f 2024"),
+            P("time", "nji 14:30"),
+            P("date", "le 12/05/2024"),
+            P("too-short-for-phone", "055012345"),
+            P("too-long-for-phone", "05501234567"),
+            P("landline-not-mobile", "0212345678"),
+            P("number-glued-to-word", "x0550123456"),
+            # words that only look like the triggers
+            P("pass-word", "pass me the salt"),
+            P("code-word", "the code is broken"),
+            P("id-word", "good idea"),
+            P("nikel", "nickel"),
+            P("computer", "my computer"),
+            P("zebda", "zebda w khobz"),
+            P("scunthorpe", "Scunthorpe"),
+            P("assassin-contains-ass", "assassin"),
+            P("empty", ""),
+        ],
+    )
+    def test_leaves_alone(self, text):
+        assert clean._redact_sensitive(text) == text
+
+    def test_non_string_is_returned_unchanged(self):
+        assert clean._redact_sensitive(None) is None
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            P("one-token", "[PHONE]", True),
+            P("tokens-and-punctuation", "[EMAIL] / [PHONE] !", True),
+            P("token-and-text", "call [PHONE]", False),
+            P("no-token", "hello", False),
+            P("empty", "", False),
+        ],
+    )
+    def test_is_only_placeholders(self, text, expected):
+        assert clean._is_only_placeholders(text) is expected
 
 
 # ===========================================================================
@@ -693,6 +846,52 @@ class TestMessageProcessing:
     def test_system_noise_is_removed(self, junk):
         (result,) = run(make_doc([msg("Alice", T0, junk), msg("Bob", T0 + 10 * MINUTE, "real one")]))
         assert body(result) == [out("Bob", T0 + 10 * MINUTE, "real one")]
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            P("phone", "call me on 0550 12 34 56 please", "call me on [PHONE] please"),
+            P("email", "my mail is Foo.Bar@Yahoo.fr", "my mail is [EMAIL]"),
+            P("rip", "rip: 00799999004417259635 merci", "rip: [RIP] merci"),
+            P("profanity", "ya kahba wach dert", "ya [PROFANITY] wach dert"),
+        ],
+    )
+    def test_pii_and_profanity_are_redacted_not_dropped(self, raw, expected):
+        (result,) = run(make_doc([msg("Alice", T0, raw)]))
+        assert body(result) == [out("Alice", T0, expected)]
+
+    @pytest.mark.parametrize(
+        "pii_only",
+        [P("rip", "00799999004417259635"), P("phone", "0661 23 45 67"), P("email", "a.b@hotmail.com")],
+    )
+    def test_messages_that_are_only_pii_are_dropped(self, pii_only):
+        (result,) = run(make_doc([msg("Alice", T0, pii_only), msg("Bob", T0 + 10 * MINUTE, "real one")]))
+        assert body(result) == [out("Bob", T0 + 10 * MINUTE, "real one")]
+
+    @pytest.mark.parametrize(
+        "notice",
+        [
+            P("en", "You sent an attachment."),
+            P("fr", "Appel vidéo terminé"),
+            P("ar", "لقد أرسلت مرفقًا."),
+            P("ar-garbled", garble("انتهت المكالمة الصوتية")),
+        ],
+    )
+    def test_multilingual_system_notices_are_removed(self, notice):
+        (result,) = run(make_doc([msg("Alice", T0, notice), msg("Bob", T0 + 10 * MINUTE, "real one")]))
+        assert body(result) == [out("Bob", T0 + 10 * MINUTE, "real one")]
+
+    @pytest.mark.parametrize("bad_ts", [P("none", None), P("string", "123"), P("nan", float("nan")), P("bool", True)])
+    def test_messages_without_a_valid_timestamp_are_dropped_and_logged(self, bad_ts):
+        doc = make_doc([msg("Alice", bad_ts, "no timestamp here"), msg("Bob", T0, "this one has one")])
+        (result,) = run(doc)
+        assert body(result) == [out("Bob", T0, "this one has one")]
+        warnings = " ".join(str(c.args[0]) for c in clean.logger.warning.call_args_list)
+        assert "without a valid timestamp_ms" in warnings
+
+    def test_message_without_a_timestamp_key_is_dropped(self):
+        (result,) = run(make_doc([{"sender_name": "Alice", "content": "no ts key"}, msg("Bob", T0, "has one")]))
+        assert body(result) == [out("Bob", T0, "has one")]
 
     def test_quotes_edited_marker_and_repeats_are_cleaned_in_the_pipeline(self):
         raw = msg("Alice", T0, '  "heyyyyyy" (edited)  ')
@@ -871,11 +1070,23 @@ class TestMojibakeInPipeline:
         (result,) = run(make_doc([msg("Alice", T0, garble("مرحبا كيف حالك"))]))
         assert body(result)[0]["content"] == "مرحبا كيف حالك"
 
-    def test_blacklist_is_checked_on_the_still_garbled_text(self):
-        # Hence the mojibake variants in the blacklist: this must be dropped.
+    def test_notices_are_matched_after_the_mojibake_repair(self):
+        # Mojibake is fixed before filtering, so the blacklist needs no garbled variants.
         garbled_notice = garble("Vous avez envoyé une pièce jointe.")
         (result,) = run(make_doc([msg("Alice", T0, garbled_notice)]))
         assert body(result) == []
+
+    def test_burst_mixing_valid_unicode_and_mojibake_is_fully_repaired(self):
+        # Each message is repaired before merging; repairing the merged text would
+        # fail as a whole because "😀" cannot be re-encoded as latin-1/cp1252.
+        doc = make_doc([msg("Alice", T0, "été 😀"), msg("Alice", T0 + MINUTE, garble("très chaud"))])
+        (result,) = run(doc)
+        assert body(result)[0]["content"] == "été 😀\ntrès chaud"
+
+    def test_garbled_sender_names_are_merged_with_their_repaired_twin(self):
+        doc = make_doc([msg(garble("Zoé"), T0, "hello"), msg("Zoé", T0 + MINUTE, "again")])
+        (result,) = run(doc)
+        assert body(result) == [out("Zoé", T0 + 30_000, "hello\nagain")]
 
     def test_none_participant_name_does_not_crash(self):
         (result,) = run(make_doc([msg("Alice", T0, "hello there")], participant_name=None))
@@ -1007,52 +1218,35 @@ class TestEndToEnd:
 
 
 # ===========================================================================
-# Behaviour that looks unintended today -- pinned so a change is noticed.
+# Regressions: bugs that used to be pinned as known limitations, now fixed.
 # ===========================================================================
-class TestKnownLimitations:
-    """If you fix one of these on purpose, update or delete the matching test."""
+class TestFixedRegressions:
+    def test_www_inside_a_word_is_not_a_link(self):
+        assert clean._should_drop_content("awww. so cute") is False
 
-    def test_www_inside_a_word_is_mistaken_for_a_link(self):
-        # "awww." contains "www." so an affectionate message is thrown away.
-        assert clean._should_drop_content("awww. so cute") is True
+    @pytest.mark.parametrize("content", ["HTTPS://EXAMPLE.COM", "Visit WWW.EXAMPLE.COM", "Http://x.y"])
+    def test_link_detection_is_case_insensitive(self, content):
+        assert clean._should_drop_content(content) is True
 
-    @pytest.mark.parametrize("content", ["HTTPS://EXAMPLE.COM", "Visit WWW.EXAMPLE.COM", "Foo@Gmail.com"])
-    def test_link_and_gmail_detection_is_case_sensitive(self, content):
-        assert clean._should_drop_content(content) is False
+    @pytest.mark.parametrize("raw", ["20000 DA", "1000000", "10000", "2000"])
+    def test_runs_of_repeated_digits_are_not_collapsed(self, raw):
+        assert clean._clean_text_content(raw) == raw
 
-    @pytest.mark.parametrize(
-        ("raw", "collapsed"),
-        [
-            P("twenty-thousand", "20000 DA", "200 DA"),
-            P("one-million", "1000000", "100"),
-            P("ten-thousand", "10000", "100"),
-            P("three-zeros-are-safe", "2000", "2000"),  # a run needs 4+ identical characters
-        ],
-    )
-    def test_runs_of_repeated_digits_are_collapsed_which_corrupts_numbers(self, raw, collapsed):
-        assert clean._clean_text_content(raw) == collapsed
-
-    def test_single_emoji_survives_when_it_is_still_mojibake_encoded(self):
-        # Length is checked before the mojibake repair: "👍" is 1 char (dropped) but its
-        # garbled form is 4 chars (kept), and only afterwards becomes a 1-char message.
-        assert clean._should_drop_content("👍") is True
+    def test_garbled_single_emoji_is_dropped_like_a_plain_one(self):
+        assert clean._should_drop_content(garble("👍")) is True
         (result,) = run(make_doc([msg("Alice", T0, garble("👍"))]))
-        assert body(result) == [out("Alice", T0, "👍")]
+        assert body(result) == []
 
-    def test_repeated_emoji_are_not_collapsed_when_mojibake_encoded(self):
-        # Collapsing runs happens before the mojibake repair, when the repeated emoji
-        # are still multi-char sequences that don't look like a run.
+    def test_garbled_repeated_emoji_are_collapsed_like_plain_ones(self):
         (plain,) = run(make_doc([msg("Alice", T0, "😂" * 5)]))
         (garbled,) = run(make_doc([msg("Alice", T0, garble("😂" * 5))]))
-        assert body(plain)[0]["content"] == "😂😂"
-        assert body(garbled)[0]["content"] == "😂" * 5
+        assert body(plain)[0]["content"] == body(garbled)[0]["content"] == "😂😂"
 
-    @pytest.mark.xfail(
-        raises=TypeError,
-        strict=False,
-        reason="A message without a timestamp makes the sort compare None with int and "
-        "crashes the whole step. Passing (XPASS) means this was made robust.",
-    )
-    def test_message_without_a_timestamp_should_not_crash_the_step(self):
+    def test_message_without_a_timestamp_does_not_crash_the_step(self):
         doc = make_doc([msg("Alice", None, "no timestamp here"), msg("Bob", T0, "this one has one")])
-        run(doc)
+        (result,) = run(doc)
+        assert body(result) == [out("Bob", T0, "this one has one")]
+
+    def test_merge_group_tolerates_a_none_timestamp(self):
+        group = [msg("Alice", 100, "a1"), msg("Alice", None, "a2")]
+        assert clean._merge_group(group, "Bob")["timestamp_ms"] == 50
