@@ -102,19 +102,31 @@ Never expose `temp_session`, `session_string`, `access_token`, `refresh_token`, 
 ### A. Telegram MTProto Routes
 
 1. **`POST /api/v1/integrations/telegram/send-code`** (authenticated)
-   - Calls `sent = await send_telegram_code(phone_number)` -> `{"phone_code_hash", "temp_session"}`.
+   - Calls `sent = await send_telegram_code(phone_number)` -> `{"phone_code_hash", "temp_session", "delivery_type"?, "next_type"?, "timeout"?}`.
    - Store `{"phone_number", "phone_code_hash", "temp_session"}` **server-side** in Redis (`tg:challenge:{user_id}:{challenge_id}`, TTL `600`s).
-   - Return `{"status": "code_sent", "challenge_id": challenge_id}`.
-2. **`POST /api/v1/integrations/telegram/verify-code`** (authenticated)
+   - Return `{"status": "code_sent", "challenge_id": challenge_id, "delivery_type": sent.get("delivery_type"), "next_type": sent.get("next_type"), "timeout": sent.get("timeout")}` (**never** return `temp_session` or `phone_code_hash` to the browser).
+2. **`POST /api/v1/integrations/telegram/resend-code`** (optional, authenticated)
+   - Load challenge from Redis and call `sent = await resend_telegram_code(phone_number, phone_code_hash, temp_session)`.
+   - Update `phone_code_hash` and `temp_session` in Redis and return updated delivery metadata.
+3. **`POST /api/v1/integrations/telegram/cancel-code`** (optional, authenticated)
+   - Load challenge from Redis, call `await cancel_telegram_code(phone_number, phone_code_hash, temp_session)`, and delete the Redis key so cancelled logins don't leave stale OTP hashes on Telegram's servers.
+4. **`POST /api/v1/integrations/telegram/verify-code`** (authenticated)
    - Load challenge from Redis and call `await verify_telegram_code(...)`.
    - If `result["status"] == "2fa_required"`: update `temp_session` in Redis and return `{"status": "2fa_required", "challenge_id": challenge_id}`.
    - If `result["status"] == "authenticated"`: delete Redis key, persist encrypted `result["session_string"]` + `result["user_info"]` via DB service, and return `{"status": "authenticated", "account": result["user_info"]}`.
-3. **`POST /api/v1/integrations/telegram/verify-2fa`** (authenticated)
+5. **`POST /api/v1/integrations/telegram/verify-2fa`** (authenticated)
    - Load `temp_session` from Redis, call `await verify_telegram_2fa(password, temp_session)`, delete Redis key, persist encrypted `session_string` + `user_info`, and return `{"status": "authenticated", "account": result["user_info"]}`.
-4. **`GET /api/v1/integrations/telegram/dialogs`** (authenticated)
+6. **`GET /api/v1/integrations/telegram/dialogs`** (authenticated)
    - Decrypt `session_string` from DB, call `await list_telegram_dialogs(session_string, limit=100)`, and return the list for the Conversation Selector UI.
-5. **`POST /api/v1/integrations/telegram/ingest`** (authenticated -> background worker)
+7. **`POST /api/v1/integrations/telegram/ingest`** (authenticated -> background worker)
    - Decrypt `session_string` from DB, enqueue a worker calling `await fetch_telegram_history(session_string, chat_id, limit)` and send messages straight to the RAG pipeline.
+
+#### Telegram UX, Consent & Anti-Spam Notes (Important for Frontend + Backend)
+
+- **Warn the user before `send-code`:** Telegram's official `777000` service account sends a hardcoded security warning (`"Do not give this code to anyone... This code can be used to log in to your Telegram account"`) for *every* MTProto login. Display a clear consent notice before triggering OTP delivery explaining that this warning is expected when linking Kifi, and that the code arrives inside their **Telegram app (`SentCodeTypeApp`)**—not via SMS—while another session is active.
+- **Recognizable device name:** `TelegramBridge` defaults to `device_model="Kifi Desktop"` so users see **Kifi Desktop** in **Telegram → Settings → Devices** and can terminate the session anytime.
+- **Avoid OTP rate-limiting / silent suppression:** Do not repeatedly call `send_telegram_code` for the same phone number on retries; enforce cooldowns (`timeout` if provided) and call `cancel_telegram_code` when the user aborts.
+- **Single-process handshake optimization:** In single-worker environments, `TelegramBridge.open_client()` can keep one MTProto socket open across the handshake; in multi-worker FastAPI deployments, use the stateless Redis `temp_session` flow above.
 
 ### B. Reddit OAuth2 Routes
 

@@ -24,9 +24,10 @@ backend/
 ├── rag_bridge/               # Async WebSocket bridge to the RAG inference server
 ├── scripts/                  # Standalone interactive CLI verification scripts
 └── tests/
-    ├── test_rag_bridge.py    # Mock RAG WebSocket server + multiplexing tests
-    ├── test_security.py      # Internal CSRF state helper unit tests
-    └── third_party/          # Mocked unit tests for Google, Meta, Reddit, and Telegram
+    ├── test_rag_bridge.py             # Mock RAG WebSocket server + multiplexing tests
+    ├── test_security.py               # Internal CSRF state helper unit tests
+    ├── test_telegram_to_rag_pipeline.py # End-to-end Telegram extraction -> RAG WS test
+    └── third_party/                   # Mocked unit tests for Google, Meta, Reddit, and Telegram
 ```
 
 ## Install
@@ -57,6 +58,7 @@ To interactively test Google or Meta OAuth login (opens the browser and captures
 uv run python -m scripts.verify_oauth google
 uv run python -m scripts.verify_oauth meta
 uv run python -m scripts.verify_integrations telegram
+uv run python -m scripts.verify_integrations telegram --session "<YOUR_STRING_SESSION>"
 uv run python -m scripts.verify_integrations reddit
 uv run python -m scripts.verify_rag_bridge server
 uv run python -m scripts.verify_rag_bridge client

@@ -11,7 +11,8 @@ Extracted Telegram and Reddit messages are **not** stored in PostgreSQL—they a
 ### Exact Payloads Emitted by `integrations/`
 
 #### A. Telegram (`fetch_telegram_history`)
-Returns `list[dict]` (non-empty text messages only):
+
+Returns `list[dict]` (up to `limit` most recent non-empty text messages, newest-first; `clean_messages` sorts chronologically by `timestamp_ms`):
 
 ```json
 {
@@ -24,6 +25,7 @@ Returns `list[dict]` (non-empty text messages only):
 ```
 
 #### B. Reddit (`fetch_reddit_pms`)
+
 Returns `list[dict]` already deduplicated, grouped consecutively by `thread_id` (`first_message_name`), and sorted chronologically by `created_utc` ascending:
 
 ```json
@@ -179,7 +181,8 @@ Emit JSON text frames matching one of these 5 shapes, always echoing the origina
   "confidence": 0.94
 }
 ```
-*(Note: `confidence` is optional and may be `null`.)*
+
+_(Note: `confidence` is optional and may be `null`.)_
 
 #### 4. `escalate` (terminal human-in-the-loop escalation event)
 

@@ -115,7 +115,8 @@ CREATE INDEX social_connections_user_provider_idx
 
 1. **`contact_whitelist.external_chat_id`:**
    - Telegram group/supergroup `chat_id` values are negative 64-bit integers (e.g., `-1001234567890`), and Reddit uses string usernames or `thread_id` values like `"t4_abc123"`. Store `external_chat_id` as **`TEXT`** so all platforms fit uniformly.
-2. **Encryption at rest:**
+2. **Encryption at rest & session revocation:**
    - Encrypt `session_string`, `access_token`, and `refresh_token` via KMS/Fernet before persisting; never store or log plaintext tokens.
+   - When a user disconnects an integration (or `TelegramAuthError` indicates the session was terminated from **Telegram → Settings → Devices**), mark `status = 'revoked'` / `'expired'` and clear the encrypted credential fields.
 3. **Data Sovereignty / Account Purge (`ON DELETE CASCADE`):**
    - Deleting a user row must cascade-delete all `oauth_accounts`, `social_connections`, and `contact_whitelist` rows in one transaction alongside vector deletions.
