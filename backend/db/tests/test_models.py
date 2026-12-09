@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, StatementError
 
 from db.models import (
@@ -22,6 +23,7 @@ from db.models import (
     SourcePlatform,
     User,
 )
+from db.seed import DEMO_EMAIL, seed_sample_data
 from db.session import get_session
 
 # ---------------------------------------------------------------------------
@@ -392,3 +394,26 @@ async def test_get_session_yields_async_session():
     session = await gen.__anext__()
     assert session is not None
     await gen.aclose()
+
+
+async def test_seed_sample_data_is_repeatable(db_session):
+    """The seed creates a linked demo graph once and skips it on reruns."""
+    assert await seed_sample_data(db_session) is True
+    await db_session.commit()
+
+    assert await seed_sample_data(db_session) is False
+
+    counts = await db_session.execute(
+        select(
+            func.count(User.id.distinct()),
+            func.count(Persona.id.distinct()),
+            func.count(Account.acc_id.distinct()),
+            func.count(Message.message_id),
+        )
+        .select_from(User)
+        .join(Persona)
+        .join(Account)
+        .join(Message)
+        .where(User.email == DEMO_EMAIL)
+    )
+    assert counts.one() == (1, 1, 1, 6)

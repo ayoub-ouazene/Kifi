@@ -18,6 +18,7 @@ from logging.config import fileConfig
 from pathlib import Path
 
 from alembic import context
+from dotenv import load_dotenv
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
@@ -30,6 +31,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
+load_dotenv(_BACKEND_DIR / ".env")
 
 from db.models import Base
 

@@ -386,7 +386,7 @@ class Message(Base):
         account: Parent ``Account`` relationship.
     """
 
-    __tablename__ = "messages"
+    __tablename__ = "data_warehouse"
 
     message_id: Mapped[int] = mapped_column(
         BigInteger().with_variant(Integer, "sqlite"),
@@ -429,9 +429,11 @@ class Message(Base):
     )
 
     __table_args__ = (
-        Index("ix_messages_acc_id", "acc_id"),
-        Index("ix_messages_conversation_id", "conversation_id"),
-        Index("ix_messages_acc_conv_sent", "acc_id", "conversation_id", "sent_at"),
+        Index("ix_data_warehouse_acc_id", "acc_id"),
+        Index("ix_data_warehouse_conversation_id", "conversation_id"),
+        Index(
+            "ix_data_warehouse_acc_conv_sent", "acc_id", "conversation_id", "sent_at"
+        ),
     )
 
     def __repr__(self) -> str:

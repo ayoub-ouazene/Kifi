@@ -50,24 +50,24 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
         "users",
         "personas",
         "accounts",
-        "messages",
+        "data_warehouse",
         "alembic_version",
     } <= tables_head
     assert "workspaces" not in tables_head
+    assert "messages" not in tables_head
 
     # 2. Verify Alembic detects zero schema drift against Base.metadata.
     command.check(cfg)
 
-    # 3. Downgrade one revision (restores workspaces, drops accounts/messages).
+    # 3. Downgrade one revision (restores messages table name).
     command.downgrade(cfg, "-1")
 
     sync_engine = create_engine(f"sqlite:///{db_file}")
-    tables_rev1 = set(inspect(sync_engine).get_table_names())
+    tables_rev2 = set(inspect(sync_engine).get_table_names())
     sync_engine.dispose()
 
-    assert {"users", "workspaces", "personas"} <= tables_rev1
-    assert "accounts" not in tables_rev1
-    assert "messages" not in tables_rev1
+    assert {"users", "personas", "accounts", "messages"} <= tables_rev2
+    assert "data_warehouse" not in tables_rev2
 
     # 4. Re-upgrade to head, then downgrade all the way to base.
     command.upgrade(cfg, "head")
@@ -77,5 +77,12 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     tables_base = set(inspect(sync_engine).get_table_names())
     sync_engine.dispose()
 
-    for table in ("users", "workspaces", "personas", "accounts", "messages"):
+    for table in (
+        "users",
+        "workspaces",
+        "personas",
+        "accounts",
+        "messages",
+        "data_warehouse",
+    ):
         assert table not in tables_base

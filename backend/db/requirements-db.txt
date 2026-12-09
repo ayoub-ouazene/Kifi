@@ -1,13 +1,5 @@
-# Runtime dependencies for backend/db/
-# Merge these into backend/requirements.txt (or pyproject.toml if adopted).
-#
-# Already present in the venv (do NOT re-add):
-#   sqlalchemy>=2.1.0   (2.1.8 installed)
-#   alembic>=1.20.0     (1.20.1 installed)
-#   asyncpg>=0.29.0     (0.32.0 installed)   <- async PostgreSQL driver
-#   pydantic>=2.0.0     (2.14.3 installed)
-#   python-dotenv>=1.0.0 (1.2.4 installed)
-#
-# NOT yet in the venv — add these:
-aiosqlite>=0.20.0   # async SQLite driver used by the test suite (SQLite in-process, no Postgres needed in CI)
-greenlet>=3.0.0     # required by SQLAlchemy[asyncio]
+# Dependencies for migrations, database access, and the database test suite.
+SQLAlchemy[asyncio]>=2.0.0
+alembic>=1.13.0
+asyncpg>=0.29.0
+aiosqlite>=0.20.0
