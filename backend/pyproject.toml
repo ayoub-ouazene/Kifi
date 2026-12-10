@@ -1,14 +1,24 @@
 [project]
 name = "kifi-backend"
 version = "0.1.0"
-description = "Framework-agnostic OAuth 2.0 authentication package for Google and Meta."
+description = "Kifi FastAPI backend skeleton with OAuth 2.0, social integrations, and DB."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "aiosqlite>=0.20.0",
+    "alembic>=1.13.0",
+    "argon2-cffi>=23.1.0",
+    "asyncpg>=0.29.0",
+    "cryptography>=42.0.0",
+    "fastapi>=0.115.0",
     "httpx>=0.27.0",
-    "pydantic>=2.0.0",
+    "pydantic[email]>=2.0.0",
+    "pyjwt>=2.8.0",
     "python-dotenv>=1.0.0",
+    "redis>=5.0.0",
+    "sqlalchemy[asyncio]>=2.0.0",
     "telethon>=1.36.0",
+    "uvicorn[standard]>=0.30.0",
 ]
 
 [dependency-groups]
@@ -26,7 +36,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["auth", "integrations"]
+packages = ["app", "auth", "db", "ingestion", "integrations"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
