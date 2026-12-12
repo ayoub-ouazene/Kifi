@@ -24,6 +24,7 @@ backend/
 ├── rag_bridge/               # Async WebSocket bridge to the RAG inference server
 ├── scripts/                  # Standalone interactive CLI verification scripts
 └── tests/
+    ├── test_app_agents.py             # Developer generate-reply endpoint + mock RAG tests
     ├── test_rag_bridge.py             # Mock RAG WebSocket server + multiplexing tests
     ├── test_security.py               # Internal CSRF state helper unit tests
     ├── test_telegram_to_rag_pipeline.py # End-to-end Telegram extraction -> RAG WS test
