@@ -1,0 +1,71 @@
+"""FastAPI application entry point and router registration for Kifi."""
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+
+from app.config import get_settings
+from app.routers import auth, health, integrations
+from app.services.state_store import RedisStateStore, StateStore
+from db.session import engine
+
+logger = logging.getLogger(__name__)
+
+
+def create_app(state_store: StateStore | None = None) -> FastAPI:
+    """Create and configure the Kifi FastAPI application.
+
+    Args:
+        state_store: Optional custom state store (useful for injecting an
+            in-memory store in unit tests).
+
+    Returns:
+        Configured :class:`fastapi.FastAPI` instance.
+    """
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        settings = get_settings()
+        owns_store = state_store is None
+        if getattr(application.state, "state_store", None) is None:
+            application.state.state_store = RedisStateStore(settings.redis_url)
+        try:
+            yield
+        finally:
+            if (
+                owns_store
+                and getattr(application.state, "state_store", None) is not None
+            ):
+                await application.state.state_store.close()
+            await engine.dispose()
+
+    application = FastAPI(
+        title="Kifi Backend API",
+        version="0.1.0",
+        description="Minimal FastAPI backend skeleton for Kifi.",
+        lifespan=lifespan,
+    )
+    if state_store is not None:
+        application.state.state_store = state_store
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(
+        _request: Request,
+        exc: Exception,
+    ) -> JSONResponse:
+        logger.exception("Unhandled server exception: %s", type(exc).__name__)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Internal server error"},
+        )
+
+    application.include_router(health.router)
+    application.include_router(auth.router)
+    application.include_router(integrations.router)
+    return application
+
+
+app = create_app()
