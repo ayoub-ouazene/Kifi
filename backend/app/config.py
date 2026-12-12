@@ -1,0 +1,157 @@
+"""Environment-backed application settings for the Kifi FastAPI backend."""
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+
+from dotenv import load_dotenv
+
+_BACKEND_ENV = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(_BACKEND_ENV)
+load_dotenv()
+
+_ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
+
+
+def _parse_bool(raw: str | None, default: bool = False) -> bool:
+    """Parse a boolean environment variable."""
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_int(raw: str | None, default: int) -> int:
+    """Parse an integer environment variable with a fallback default."""
+    if raw is None or not raw.strip():
+        return default
+    return int(raw.strip())
+
+
+def _parse_float(raw: str | None, default: float) -> float:
+    """Parse a float environment variable with a fallback default."""
+    if raw is None or not raw.strip():
+        return default
+    return float(raw.strip())
+
+
+def _parse_csv(raw: str | None) -> tuple[str, ...]:
+    """Split a comma-separated environment value into non-empty stripped items."""
+    if not raw:
+        return ()
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Application settings loaded from environment variables.
+
+    Attributes:
+        database_url: Async SQLAlchemy connection URL.
+        redis_url: Redis connection URL for challenges, OAuth state, and tokens.
+        jwt_secret_key: Secret key used to sign and verify JWT access tokens.
+        jwt_algorithm: HMAC signing algorithm for JWTs.
+        jwt_expire_minutes: Access token lifetime in minutes.
+        credentials_encryption_key: Fernet key used to encrypt social tokens in Redis.
+        frontend_url: Default frontend origin for OAuth redirects.
+        allowed_redirect_urls: Allow-listed redirect destinations/origins.
+        cookie_secure: Whether auth/OAuth cookies require HTTPS.
+        google_client_id: Google OAuth client ID.
+        google_client_secret: Google OAuth client secret.
+        google_redirect_uri: Registered Google OAuth callback URI.
+        meta_app_id: Meta OAuth app ID.
+        meta_app_secret: Meta OAuth app secret.
+        meta_redirect_uri: Registered Meta OAuth callback URI.
+        llm_base_url: Base URL for the OpenAI-compatible LLM API.
+        llm_api_key: API key for the LLM provider.
+        llm_model: Default chat completion model name.
+        llm_timeout_seconds: HTTP timeout for LLM requests in seconds.
+    """
+
+    database_url: str
+    redis_url: str
+    jwt_secret_key: str
+    jwt_algorithm: str
+    jwt_expire_minutes: int
+    credentials_encryption_key: str
+    frontend_url: str
+    allowed_redirect_urls: tuple[str, ...]
+    cookie_secure: bool
+    google_client_id: str | None
+    google_client_secret: str | None
+    google_redirect_uri: str | None
+    meta_app_id: str | None
+    meta_app_secret: str | None
+    meta_redirect_uri: str | None
+    llm_base_url: str
+    llm_api_key: str
+    llm_model: str
+    llm_timeout_seconds: float
+
+
+def get_settings() -> Settings:
+    """Load current application settings from environment variables.
+
+    Returns:
+        A populated :class:`Settings` dataclass instance.
+
+    Raises:
+        ValueError: If ``JWT_ALGORITHM`` is not an allowed HMAC algorithm.
+    """
+    jwt_algorithm = os.getenv("JWT_ALGORITHM", "HS256").strip()
+    if jwt_algorithm not in _ALLOWED_JWT_ALGORITHMS:
+        raise ValueError(f"Unsupported JWT_ALGORITHM: {jwt_algorithm}")
+
+    frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").strip()
+    allowed = _parse_csv(os.getenv("ALLOWED_REDIRECT_URLS"))
+    if not allowed:
+        allowed = (frontend_url, "http://localhost:8000")
+
+    return Settings(
+        database_url=os.getenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:"),
+        redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+        jwt_secret_key=os.getenv("JWT_SECRET_KEY", "").strip(),
+        jwt_algorithm=jwt_algorithm,
+        jwt_expire_minutes=_parse_int(os.getenv("JWT_EXPIRE_MINUTES"), 60),
+        credentials_encryption_key=os.getenv("CREDENTIALS_ENCRYPTION_KEY", "").strip(),
+        frontend_url=frontend_url,
+        allowed_redirect_urls=allowed,
+        cookie_secure=_parse_bool(os.getenv("COOKIE_SECURE"), default=False),
+        google_client_id=os.getenv("GOOGLE_CLIENT_ID") or None,
+        google_client_secret=os.getenv("GOOGLE_CLIENT_SECRET") or None,
+        google_redirect_uri=os.getenv("GOOGLE_REDIRECT_URI") or None,
+        meta_app_id=os.getenv("META_APP_ID") or None,
+        meta_app_secret=os.getenv("META_APP_SECRET") or None,
+        meta_redirect_uri=os.getenv("META_REDIRECT_URI") or None,
+        llm_base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
+        .strip()
+        .rstrip("/"),
+        llm_api_key=os.getenv("LLM_API_KEY", "").strip(),
+        llm_model=os.getenv("LLM_MODEL", "gpt-4o-mini").strip(),
+        llm_timeout_seconds=_parse_float(os.getenv("LLM_TIMEOUT_SECONDS"), 30.0),
+    )
+
+
+def is_allowed_redirect_url(url: str, settings: Settings) -> bool:
+    """Return ``True`` only if *url* matches an allow-listed origin.
+
+    Args:
+        url: Candidate redirect URL.
+        settings: Current application settings.
+
+    Returns:
+        ``True`` if *url* uses http/https and matches an allowed origin.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return False
+    candidate_origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+
+    for allowed in settings.allowed_redirect_urls:
+        allowed_parsed = urlparse(allowed)
+        if not allowed_parsed.scheme or not allowed_parsed.netloc:
+            continue
+        allowed_origin = f"{allowed_parsed.scheme}://{allowed_parsed.netloc}".lower()
+        if candidate_origin == allowed_origin:
+            return True
+    return False
