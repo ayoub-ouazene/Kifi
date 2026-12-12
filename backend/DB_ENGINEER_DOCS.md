@@ -1,17 +1,22 @@
 # Database Engineer Integration Guide (Mouatez)
 
-> Living reference for PostgreSQL / SQLAlchemy models, account linking, credential storage, and data sovereignty across `auth/` and `integrations/`. Keep appending new schema revisions here as sprints progress.
+> Living reference for PostgreSQL / SQLAlchemy models, account linking, encrypted social credentials, and the cleaned `data_warehouse` flow across `auth/`, `integrations/`, and `rag_bridge/`. Keep appending schema revisions here as sprints progress.
 
 ---
 
-## Core Data Boundary: What PostgreSQL Stores vs. Does NOT Store
+## Core Architecture & Data Flow
 
-- **PostgreSQL DOES store:**
-  1. Application users and OAuth SSO identities (`users`, `oauth_accounts`) from `backend/auth/`.
-  2. Persistent connected-platform credentials and sync state (`social_connections`) from `backend/integrations/` (encrypted at rest).
-  3. Conversation whitelisting selections (`contact_whitelist`) referencing external `chat_id` / `thread_id` identifiers.
-- **PostgreSQL DOES NOT store:**
-  - **Raw chat messages, Telegram history, or Reddit PM bodies.** Those flow transiently from `backend/integrations/` directly into the **RAG pipeline** (`knowledge_pipeline` -> Qdrant/Milvus).
+1. **PostgreSQL schema hierarchy (`backend/db/models.py`):**
+   `users` -> `personas` -> `accounts` -> `data_warehouse` (`Message` model), all using `ON DELETE CASCADE` for Account Purge.
+2. **Message Ingestion Flow (All Sources: ZIP, Telegram, Reddit):**
+   - Extract raw messages (from `ingestion/zip_parser`, `integrations/telegram`, or `integrations/reddit`).
+   - Run `clean_messages()` (`knowledge_pipeline/steps/clean.py`) **first**.
+   - Store the **cleaned** messages in PostgreSQL **`data_warehouse`** with `is_selected` (`bool`).
+   - Display cleaned conversations to the user so they choose which conversations to include (`is_selected = True`).
+   - Push only the user-selected conversations from `data_warehouse` into the **RAG pipeline** (chunking -> embedding -> Qdrant/Milvus).
+3. **Credential Storage Policy:**
+   - **Never store persistent Telegram `StringSession` or Reddit OAuth tokens in Redis.** Redis is strictly for short-lived OTP challenges (`tg:challenge:*`) and CSRF state (`reddit:state:*`).
+   - Persist encrypted Telegram `StringSession` and encrypted Reddit `access_token` / `refresh_token` in **PostgreSQL** (`accounts` or a dedicated `social_connections` table).
 
 ---
 
@@ -29,68 +34,39 @@
 | `name` | `str \| None` | Provider display name |
 | `avatar_url` | `str \| None` | Profile image URL |
 
-### Recommended `users` & `oauth_accounts` Schema
+### Current `users` Table Alignment (`db/models.py`)
 
-```sql
-CREATE TABLE users (
-    id              BIGSERIAL PRIMARY KEY,
-    email           TEXT,
-    display_name    TEXT,
-    avatar_url      TEXT,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+`User` uses UUID primary keys (`id: uuid.UUID`) and stores `auth_provider` (`local` | `google` | `meta`) and `provider_user_id`.
 
-CREATE TABLE oauth_accounts (
-    id                BIGSERIAL PRIMARY KEY,
-    user_id           BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    provider          TEXT NOT NULL CHECK (provider IN ('google', 'meta')),
-    provider_user_id  TEXT NOT NULL,
-    email             TEXT,
-    display_name      TEXT,
-    avatar_url        TEXT,
-    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (provider, provider_user_id)
-);
+### Account-Linking Rules
 
-CREATE INDEX users_email_idx ON users (lower(email)) WHERE email IS NOT NULL;
-CREATE INDEX oauth_accounts_user_id_idx ON oauth_accounts (user_id);
-```
-
-### Account-Linking Upsert Algorithm (Single Transaction)
-
-1. Normalize `provider` and preserve `provider_user_id` exactly as returned.
-2. Lock/lookup `oauth_accounts` by `(provider, provider_user_id)` (`SELECT user_id FROM oauth_accounts WHERE provider = $1 AND provider_user_id = $2 FOR UPDATE`).
-3. If found: load `users` row, update allowed profile fields + `updated_at`, return `user_id`.
-4. If not found and `email` is present (and verified per provider policy): lookup `users` by `lower(email)`; if one matches, link a new `oauth_accounts` row (require confirmation/existing auth if account-takeover risk applies).
-5. If Meta omits `email`: **never** match by email—create/resolve strictly by `(provider, provider_user_id)`.
-6. If still not found: create `users` + `oauth_accounts` rows.
-7. Handle unique-constraint race conditions by retrying the lookup. Never store client secrets, authorization codes, or raw SSO tokens in `oauth_accounts`.
+1. Lookup by `(User.auth_provider == provider, User.provider_user_id == profile.provider_user_id)` first.
+2. Only link by `lower(User.email)` when `profile.email` is verified and you explicitly guard against cross-provider account takeover (never silently log a local/password user in via an unverified email match).
+3. If Meta omits `email`, **never** attempt email matching—resolve strictly by `(auth_provider, provider_user_id)`.
 
 ---
 
-## 2. Connected Social Accounts & Whitelisting (`backend/integrations/`)
+## 2. Storing Encrypted Telegram & Reddit Credentials in PostgreSQL (`backend/integrations/`)
 
-Unlike Google/Meta login, Telegram (`StringSession`) and Reddit (`access_token` + `refresh_token`) are **data-source and egress integrations** that require persistent encrypted credentials. Keep them in a separate `social_connections` table rather than mixing them into `oauth_accounts`.
+Currently, `backend/db/models.py` defines `accounts` (`acc_id`, `persona_id`, `source`, `acc_name`, `zip_path`, `created_at`) without credential columns, which caused `app/services/social_store.py` to temporarily store encrypted tokens in Redis.
+
+**Required DB Revision:** Add encrypted credential storage in PostgreSQL (either directly on `accounts` or in a `social_connections` table linked to `users.id` / `accounts.acc_id` with `ON DELETE CASCADE`):
 
 ### Exact Outputs from `backend/integrations/` Needed by DB
 
 - **Telegram (`verify_telegram_code` / `verify_telegram_2fa`):**
   - `session_string: str` (Telethon `StringSession`)
   - `user_info`: `{"id": int, "username": str | None, "first_name": str | None, "last_name": str | None, "phone": str | None}`
-- **Telegram (`list_telegram_dialogs`):**
-  - `[{"chat_id": int, "name": str, "is_group": bool, "is_user": bool, "unread_count": int}]`
 - **Reddit (`exchange_reddit_code` / `refresh_reddit_token` & `get_reddit_user_profile`):**
   - Tokens: `{"access_token": str, "refresh_token": str | None, "expires_in": int, "scope": str}`
   - Profile: `{"id": str, "name": str}`
 
-### Recommended `social_connections` Schema
+### Recommended Columns / Table Migration
 
 ```sql
 CREATE TABLE social_connections (
-    id                        BIGSERIAL PRIMARY KEY,
-    user_id                   BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id                        UUID PRIMARY KEY,
+    user_id                   UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     provider                  TEXT NOT NULL CHECK (provider IN ('telegram', 'reddit')),
     external_user_id          TEXT NOT NULL,     -- str(user_info["id"]) or profile["id"]
     external_username         TEXT,              -- Telegram @username or Reddit name
@@ -107,16 +83,32 @@ CREATE TABLE social_connections (
     UNIQUE (user_id, provider, external_user_id)
 );
 
-CREATE INDEX social_connections_user_provider_idx
+CREATE INDEX ix_social_connections_user_provider
     ON social_connections (user_id, provider);
 ```
 
-### Schema Alignment Notes
+*(Alternatively, if credentials are scoped per persona/account, add `encrypted_session_string`, `encrypted_access_token`, `encrypted_refresh_token`, `token_expires_at`, `external_user_id`, and `status` as nullable columns on `accounts`.)*
 
-1. **`contact_whitelist.external_chat_id`:**
-   - Telegram group/supergroup `chat_id` values are negative 64-bit integers (e.g., `-1001234567890`), and Reddit uses string usernames or `thread_id` values like `"t4_abc123"`. Store `external_chat_id` as **`TEXT`** so all platforms fit uniformly.
-2. **Encryption at rest & session revocation:**
-   - Encrypt `session_string`, `access_token`, and `refresh_token` via KMS/Fernet before persisting; never store or log plaintext tokens.
-   - When a user disconnects an integration (or `TelegramAuthError` indicates the session was terminated from **Telegram → Settings → Devices**), mark `status = 'revoked'` / `'expired'` and clear the encrypted credential fields.
-3. **Data Sovereignty / Account Purge (`ON DELETE CASCADE`):**
-   - Deleting a user row must cascade-delete all `oauth_accounts`, `social_connections`, and `contact_whitelist` rows in one transaction alongside vector deletions.
+---
+
+## 3. Mapping Cleaned Messages into `data_warehouse` (`Message` Model)
+
+`data_warehouse` (`backend/db/models.py`) stores the **cleaned** messages returned by `clean_messages()` so the Conversation Selector UI can toggle `is_selected`:
+
+| `data_warehouse` Column | Value from Cleaned Telegram / Reddit / ZIP Data |
+|---|---|
+| `acc_id` | `Account.acc_id` (UUID FK -> `accounts.acc_id`, `ON DELETE CASCADE`) |
+| `conversation_id` | Telegram `str(dialog["chat_id"])` (note negative 64-bit group IDs fit `String(255)`), Reddit `thread_id` (`"t4_..."`), or ZIP `conversation_id` |
+| `sender_name` | `cleaned_msg["sender_name"]` |
+| `is_from_user` | `bool` (`cleaned_msg["sender_name"] == owner_name`) |
+| `message` | `cleaned_msg["content"]` |
+| `sent_at` | `datetime.fromtimestamp(cleaned_msg["timestamp_ms"] / 1000, tz=UTC)` |
+| `is_selected` | Default `True` (or updated via Conversation Selector UI before pushing to RAG) |
+
+### Security & Data Sovereignty Rules
+
+1. **Encryption at rest & session revocation:**
+   - Encrypt `session_string`, `access_token`, and `refresh_token` via KMS/Fernet before persisting; never store or log plaintext credentials.
+   - When a user disconnects an integration (or `TelegramAuthError` indicates revocation in **Telegram → Settings → Devices**), set `status = 'revoked'` / `'expired'` and clear encrypted credentials.
+2. **Account Purge (`ON DELETE CASCADE`):**
+   - Deleting a row in `users` must cascade-delete `personas` -> `accounts` -> `data_warehouse` plus `social_connections` in one transaction alongside vector DB deletion.

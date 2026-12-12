@@ -11,7 +11,7 @@ class InferenceRequest(BaseModel):
 
     Attributes:
         request_id: Unique UUID identifying this request across multiplexed streams.
-        workspace_id: Kifi workspace UUID scoping tenant data.
+        user_id: Kifi user UUID scoping tenant data.
         persona_id: Target persona UUID used for RAG retrieval and style conditioning.
         contact_id: Optional contact/whitelist identifier for the active conversation.
         mode: Inference mode: ``"playground"``, ``"live_reply"``, or ``"summarize"``.
@@ -24,7 +24,7 @@ class InferenceRequest(BaseModel):
         default_factory=lambda: str(uuid4()),
         description="Unique request UUID echoed back on every StreamEvent.",
     )
-    workspace_id: str = Field(description="Workspace identifier.")
+    user_id: str = Field(description="Owner user UUID.")
     persona_id: str = Field(description="Persona identifier.")
     contact_id: str | None = Field(default=None, description="Optional contact identifier.")
     mode: Literal["playground", "live_reply", "summarize"] = Field(

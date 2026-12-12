@@ -125,7 +125,7 @@ async def run_interactive_client(ws_url: str, api_key: str, mode: str) -> None:
                 break
 
             req = InferenceRequest(
-                workspace_id="ws-local",
+                user_id="user-local",
                 persona_id="persona-local",
                 contact_id="contact-local",
                 mode=mode,

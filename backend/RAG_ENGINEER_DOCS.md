@@ -4,9 +4,9 @@
 
 ---
 
-## 1. Ingestion Contracts (`backend/integrations/` -> `knowledge_pipeline`)
+## 1. Ingestion Contracts (`backend/integrations/` -> `clean_messages` -> `data_warehouse` -> RAG)
 
-Extracted Telegram and Reddit messages are **not** stored in PostgreSQL—they are handed directly to your cleaning, 120s burst-debouncing, chunking, and Qdrant/Milvus indexing pipeline.
+All extracted messages (ZIP uploads, Telegram, and Reddit) pass through `clean_messages()` first, are stored as cleaned rows in PostgreSQL `data_warehouse` for user conversation selection (`is_selected=True`), and the selected conversations are then pushed to your chunking and Qdrant/Milvus vector indexing pipeline.
 
 ### Exact Payloads Emitted by `integrations/`
 
@@ -126,7 +126,7 @@ Your `/ws/inference` handler receives JSON text frames with this exact structure
 ```json
 {
   "request_id": "7f3c9d14-2d1a-4c8b-9f1a-8d7c6b5a4e32",
-  "workspace_id": "ws-9f1c2e3b",
+  "user_id": "user-9f1c2e3b",
   "persona_id": "persona-a1b2c3d4",
   "contact_id": "contact-5566",
   "mode": "live_reply",

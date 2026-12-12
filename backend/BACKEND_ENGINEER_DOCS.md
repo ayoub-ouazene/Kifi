@@ -83,7 +83,17 @@ async def callback(provider: str, code: str | None, state: str | None, request, 
 
 ## 2. Social Platform Ingestion Bridges (`backend/integrations/`)
 
-`backend/integrations/` exposes async services for connecting Telegram (MTProto `StringSession`) and Reddit (OAuth2 + PMs). Extracted messages are **not** stored in PostgreSQL—dispatch them to the async **RAG ingestion worker**.
+`backend/integrations/` exposes async services for connecting Telegram (MTProto `StringSession`) and Reddit (OAuth2 + PMs).
+
+### Storage & Pipeline Rules (Important)
+
+- **Persistent credentials belong in PostgreSQL, NOT Redis:** Store encrypted Telegram `StringSession` and encrypted Reddit `access_token` / `refresh_token` in PostgreSQL (`social_connections` / `accounts` once migrated by the DB Engineer—replace `app/services/social_store.py`'s Redis storage). Use Redis **strictly** for short-lived OTP challenges (`tg:challenge:*`) and CSRF states (`reddit:state:*`).
+- **Full message pipeline (ZIP, Telegram, Reddit):**
+  1. Extract raw messages (`ingestion/zip_parser`, `fetch_telegram_history`, or `fetch_reddit_pms`).
+  2. Pass **all** extracted messages through `clean_messages()` (`knowledge_pipeline/steps/clean.py`).
+  3. Persist the **cleaned** messages into PostgreSQL **`data_warehouse`** (`acc_id`, `conversation_id`, `sender_name`, `is_from_user`, `message`, `sent_at`, `is_selected`).
+  4. Serve cleaned conversations to the UI so the user selects which conversations to keep (`is_selected = True`).
+  5. Push only the selected conversations from `data_warehouse` to the **RAG pipeline** (chunking -> Qdrant/Milvus).
 
 ### Exception -> HTTP Status Mapping
 
@@ -117,9 +127,9 @@ Never expose `temp_session`, `session_string`, `access_token`, `refresh_token`, 
 5. **`POST /api/v1/integrations/telegram/verify-2fa`** (authenticated)
    - Load `temp_session` from Redis, call `await verify_telegram_2fa(password, temp_session)`, delete Redis key, persist encrypted `session_string` + `user_info`, and return `{"status": "authenticated", "account": result["user_info"]}`.
 6. **`GET /api/v1/integrations/telegram/dialogs`** (authenticated)
-   - Decrypt `session_string` from DB, call `await list_telegram_dialogs(session_string, limit=100)`, and return the list for the Conversation Selector UI.
+   - Decrypt `session_string` from PostgreSQL, call `await list_telegram_dialogs(session_string, limit=100)`, and return the list for the Conversation Selector UI.
 7. **`POST /api/v1/integrations/telegram/ingest`** (authenticated -> background worker)
-   - Decrypt `session_string` from DB, enqueue a worker calling `await fetch_telegram_history(session_string, chat_id, limit)` and send messages straight to the RAG pipeline.
+   - Decrypt `session_string` from PostgreSQL, enqueue a worker calling `await fetch_telegram_history(session_string, chat_id, limit)` -> `clean_messages()` -> persist cleaned messages into PostgreSQL `data_warehouse` so the user can select conversations before RAG indexing.
 
 #### Telegram UX, Consent & Anti-Spam Notes (Important for Frontend + Backend)
 
@@ -133,10 +143,10 @@ Never expose `temp_session`, `session_string`, `access_token`, `refresh_token`, 
 1. **`GET /api/v1/integrations/reddit/login`** (authenticated)
    - Generate `state = generate_state()`, bind `reddit:state:{state} -> user_id` in Redis (`ex=600`), and redirect to `get_reddit_auth_url(state)`.
 2. **`GET /api/v1/integrations/reddit/callback`**
-   - Verify `state` via `verify_state`, call `tokens = await exchange_reddit_code(code)` and `profile = await get_reddit_user_profile(tokens["access_token"])`, persist encrypted tokens in `social_connections`, and redirect to the frontend.
+   - Verify `state` via `verify_state`, call `tokens = await exchange_reddit_code(code)` and `profile = await get_reddit_user_profile(tokens["access_token"])`, persist encrypted tokens in PostgreSQL, and redirect to the frontend.
 3. **`POST /api/v1/integrations/reddit/ingest`** (authenticated -> background worker)
-   - Load Reddit connection from DB; if `token_expires_at <= now() + 60s`, call `await refresh_reddit_token(refresh_token)` and update encrypted tokens in DB.
-   - Enqueue a worker calling `await fetch_reddit_pms(access_token, max_pages=10)` and forward normalized PM threads straight to the RAG pipeline.
+   - Load Reddit connection from PostgreSQL; if `token_expires_at <= now() + 60s`, call `await refresh_reddit_token(refresh_token)` and update encrypted tokens in PostgreSQL.
+   - Enqueue a worker calling `await fetch_reddit_pms(access_token, max_pages=10)` -> `clean_messages()` -> persist cleaned messages into PostgreSQL `data_warehouse` for user selection before RAG indexing.
 
 ---
 
@@ -172,13 +182,13 @@ from fastapi import WebSocket
 from rag_bridge import InferenceRequest, RAGBridgeConnectionError, RAGBridgeTimeoutError
 
 
-async def playground_ws(websocket: WebSocket, persona_id: str, workspace_id: str):
+async def playground_ws(websocket: WebSocket, persona_id: str, user_id: str):
     await websocket.accept()
     bridge = websocket.app.state.rag_bridge
     payload = await websocket.receive_json()
 
     req = InferenceRequest(
-        workspace_id=workspace_id,
+        user_id=user_id,
         persona_id=persona_id,
         mode="playground",
         conversation_history=payload["conversation_history"],

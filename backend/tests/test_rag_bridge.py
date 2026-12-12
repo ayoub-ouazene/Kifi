@@ -30,7 +30,7 @@ def _make_request(
     text: str = "Wesh rak khoya, cv?",
 ) -> InferenceRequest:
     kwargs = {
-        "workspace_id": "ws-1",
+        "user_id": "user-1",
         "persona_id": "persona-1",
         "contact_id": "contact-1",
         "mode": mode,

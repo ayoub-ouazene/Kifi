@@ -102,7 +102,7 @@ async def test_telegram_history_flows_to_rag_websocket_bridge(monkeypatch):
     ) as server:
         port = server.sockets[0].getsockname()[1]
         req = InferenceRequest(
-            workspace_id="ws-1",
+            user_id="user-1",
             persona_id="persona-1",
             contact_id=str(dialogs[0]["chat_id"]),
             mode="live_reply",
