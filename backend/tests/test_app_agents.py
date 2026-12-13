@@ -57,7 +57,9 @@ async def _create_persona(
 
 
 def _auth_process_request(expected_token: str):
-    def _process_request(connection: ServerConnection, request: Request) -> Response | None:
+    def _process_request(
+        connection: ServerConnection, request: Request
+    ) -> Response | None:
         if request.headers.get("Authorization") != f"Bearer {expected_token}":
             return connection.respond(HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
         return None
@@ -396,7 +398,10 @@ async def test_generate_reply_upstream_error_and_unavailable_mapping(api_ctx):
             )
 
     async with websockets.serve(
-        error_handler, "127.0.0.1", 0, process_request=_auth_process_request("ws-secret")
+        error_handler,
+        "127.0.0.1",
+        0,
+        process_request=_auth_process_request("ws-secret"),
     ) as server:
         port = server.sockets[0].getsockname()[1]
         async with RAGWebSocketBridge(

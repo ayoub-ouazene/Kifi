@@ -43,16 +43,24 @@ async def test_telegram_history_flows_to_rag_websocket_bridge(monkeypatch):
 
         async def iter_messages(self, chat_id: int, limit: int = 500):
             assert chat_id == 555
-            yield SimpleNamespace(id=2, sender_id=555, out=False, raw_text="Wach rak?", date=ts2)
-            yield SimpleNamespace(id=1, sender_id=1, out=True, raw_text="Salam Karim", date=ts1)
+            yield SimpleNamespace(
+                id=2, sender_id=555, out=False, raw_text="Wach rak?", date=ts2
+            )
+            yield SimpleNamespace(
+                id=1, sender_id=1, out=True, raw_text="Salam Karim", date=ts1
+            )
 
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: FakeClient())
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: FakeClient()
+    )
 
     dialogs = await telegram.list_telegram_dialogs("auth-session", limit=10)
     assert dialogs[0]["chat_id"] == 555
     assert dialogs[0]["is_user"] is True
 
-    raw_history = await telegram.fetch_telegram_history("auth-session", chat_id=555, limit=50)
+    raw_history = await telegram.fetch_telegram_history(
+        "auth-session", chat_id=555, limit=50
+    )
     # Chronological turns adapted for InferenceRequest.conversation_history
     turns = [
         {
@@ -67,7 +75,9 @@ async def test_telegram_history_flows_to_rag_websocket_bridge(monkeypatch):
         {"sender": "Karim", "text": "Wach rak?", "timestamp": ts2.isoformat()},
     ]
 
-    def process_request(connection: ServerConnection, request: Request) -> Response | None:
+    def process_request(
+        connection: ServerConnection, request: Request
+    ) -> Response | None:
         if request.headers.get("Authorization") != "Bearer test-secret":
             return connection.respond(HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
         return None

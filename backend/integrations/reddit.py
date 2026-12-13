@@ -40,9 +40,13 @@ def _resolve_oauth_credentials(
     Raises:
         IntegrationConfigError: If required Reddit credentials are missing.
     """
-    resolved_id = client_id or os.getenv("REDDIT_CLIENT_ID") or settings.reddit_client_id
+    resolved_id = (
+        client_id or os.getenv("REDDIT_CLIENT_ID") or settings.reddit_client_id
+    )
     resolved_secret = (
-        client_secret or os.getenv("REDDIT_CLIENT_SECRET") or settings.reddit_client_secret
+        client_secret
+        or os.getenv("REDDIT_CLIENT_SECRET")
+        or settings.reddit_client_secret
     )
     resolved_redirect = (
         redirect_uri or os.getenv("REDDIT_REDIRECT_URI") or settings.reddit_redirect_uri
@@ -268,7 +272,9 @@ class RedditOAuth:
             raise RedditTokenError(f"Reddit {action} error: {payload['error']}")
         access_token = payload.get("access_token")
         if not access_token:
-            raise RedditTokenError(f"Reddit {action} response did not include access_token")
+            raise RedditTokenError(
+                f"Reddit {action} response did not include access_token"
+            )
 
         normalized = RedditTokenResponse(
             access_token=access_token,
@@ -320,9 +326,13 @@ class RedditOAuth:
             },
         )
         if response.status_code == 429:
-            raise RedditRateLimitError("Reddit rate limit exceeded while fetching profile")
+            raise RedditRateLimitError(
+                "Reddit rate limit exceeded while fetching profile"
+            )
         if response.status_code != 200:
-            raise RedditAPIError(f"Reddit profile request failed: HTTP {response.status_code}")
+            raise RedditAPIError(
+                f"Reddit profile request failed: HTTP {response.status_code}"
+            )
 
         data = response.json()
         user_id = data.get("id")
@@ -372,7 +382,9 @@ class RedditOAuth:
                     },
                 )
                 if response.status_code == 429:
-                    raise RedditRateLimitError("Reddit rate limit exceeded while fetching PMs")
+                    raise RedditRateLimitError(
+                        "Reddit rate limit exceeded while fetching PMs"
+                    )
                 if response.status_code != 200:
                     raise RedditAPIError(
                         f"Reddit messages request failed: HTTP {response.status_code}"
@@ -388,7 +400,9 @@ class RedditOAuth:
                 if not after:
                     break
 
-                remaining = _parse_float_header(response.headers, "X-Ratelimit-Remaining")
+                remaining = _parse_float_header(
+                    response.headers, "X-Ratelimit-Remaining"
+                )
                 if remaining is not None and remaining < 1:
                     reset = _parse_float_header(response.headers, "X-Ratelimit-Reset")
                     if reset is not None and 0 < reset <= MAX_RATE_LIMIT_SLEEP_SECONDS:
@@ -415,9 +429,7 @@ def _group_and_normalize_pms(raw_messages: list[dict], my_username: str) -> list
     for msg_data in raw_messages:
         msg_id = str(msg_data.get("name") or msg_data.get("id") or "")
         thread_id = str(
-            msg_data.get("first_message_name")
-            or msg_data.get("name")
-            or msg_id
+            msg_data.get("first_message_name") or msg_data.get("name") or msg_id
         )
         author = msg_data.get("author")
         dest = msg_data.get("dest")
@@ -454,7 +466,9 @@ def get_reddit_auth_url(state: str) -> str:
         URL-encoded Reddit authorization URL.
     """
     client_id, client_secret, redirect_uri, user_agent = _resolve_oauth_credentials()
-    return RedditOAuth(client_id, client_secret, redirect_uri, user_agent).get_auth_url(state)
+    return RedditOAuth(client_id, client_secret, redirect_uri, user_agent).get_auth_url(
+        state
+    )
 
 
 async def exchange_reddit_code(code: str) -> dict:

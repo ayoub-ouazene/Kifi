@@ -18,7 +18,9 @@ from integrations.exceptions import (
 def reddit_env(monkeypatch):
     monkeypatch.setenv("REDDIT_CLIENT_ID", "reddit-id")
     monkeypatch.setenv("REDDIT_CLIENT_SECRET", "reddit-secret")
-    monkeypatch.setenv("REDDIT_REDIRECT_URI", "http://localhost:3000/auth/reddit/callback")
+    monkeypatch.setenv(
+        "REDDIT_REDIRECT_URI", "http://localhost:3000/auth/reddit/callback"
+    )
     monkeypatch.setenv("REDDIT_USER_AGENT", "web:kifi-app:v1.0.0 (by /u/kifi_dev)")
 
 
@@ -92,7 +94,9 @@ async def test_exchange_and_refresh_reddit_token(reddit_env):
     assert refreshed["access_token"] == "acc-2"
     assert refreshed["refresh_token"] == "ref-1"
     for call in token_route.calls:
-        assert call.request.headers["User-Agent"] == "web:kifi-app:v1.0.0 (by /u/kifi_dev)"
+        assert (
+            call.request.headers["User-Agent"] == "web:kifi-app:v1.0.0 (by /u/kifi_dev)"
+        )
         assert call.request.headers["Authorization"].startswith("Basic ")
 
 
@@ -115,12 +119,17 @@ async def test_get_reddit_user_profile(reddit_env):
 
     profile = await reddit.get_reddit_user_profile("acc-1")
     assert profile == {"id": "abc123", "name": "kifi_dev"}
-    assert route.calls[0].request.headers["User-Agent"] == "web:kifi-app:v1.0.0 (by /u/kifi_dev)"
+    assert (
+        route.calls[0].request.headers["User-Agent"]
+        == "web:kifi-app:v1.0.0 (by /u/kifi_dev)"
+    )
 
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_fetch_reddit_pms_paginates_reconstructs_threads_and_respects_ratelimit(reddit_env):
+async def test_fetch_reddit_pms_paginates_reconstructs_threads_and_respects_ratelimit(
+    reddit_env,
+):
     respx.get(reddit.RedditOAuth.userinfo_url).mock(
         return_value=httpx.Response(200, json={"id": "u1", "name": "me_user"})
     )

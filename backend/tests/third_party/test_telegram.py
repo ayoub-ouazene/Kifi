@@ -113,11 +113,16 @@ def test_missing_telegram_credentials_raises(monkeypatch):
 @pytest.mark.asyncio
 async def test_send_telegram_code(monkeypatch, telegram_env):
     fake = FakeTelegramClient()
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
     result = await telegram.send_telegram_code("+213550000000")
 
-    assert result == {"phone_code_hash": "hash-123", "temp_session": "temp:+213550000000"}
+    assert result == {
+        "phone_code_hash": "hash-123",
+        "temp_session": "temp:+213550000000",
+    }
     assert fake.connected is True
     assert fake.disconnected is True
 
@@ -125,7 +130,9 @@ async def test_send_telegram_code(monkeypatch, telegram_env):
 @pytest.mark.asyncio
 async def test_verify_telegram_code_authenticated(monkeypatch, telegram_env):
     fake = FakeTelegramClient()
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
     result = await telegram.verify_telegram_code(
         "+213550000000", "99999", "hash-123", "temp-session"
@@ -147,7 +154,9 @@ async def test_verify_telegram_code_authenticated(monkeypatch, telegram_env):
 async def test_verify_telegram_code_requires_2fa(monkeypatch, telegram_env):
     fake = FakeTelegramClient(session_value="temp-after-otp")
     fake.sign_in_exc = SessionPasswordNeededError(request=None)
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
     result = await telegram.verify_telegram_code(
         "+213550000000", "99999", "hash-123", "temp-session"
@@ -161,17 +170,23 @@ async def test_verify_telegram_code_requires_2fa(monkeypatch, telegram_env):
 async def test_verify_telegram_code_invalid_raises(monkeypatch, telegram_env):
     fake = FakeTelegramClient()
     fake.sign_in_exc = PhoneCodeInvalidError(request=None)
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
     with pytest.raises(TelegramAuthError):
-        await telegram.verify_telegram_code("+213550000000", "00000", "hash-123", "temp-session")
+        await telegram.verify_telegram_code(
+            "+213550000000", "00000", "hash-123", "temp-session"
+        )
     assert fake.disconnected is True
 
 
 @pytest.mark.asyncio
 async def test_verify_telegram_2fa_success_and_bad_password(monkeypatch, telegram_env):
     fake = FakeTelegramClient()
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
     result = await telegram.verify_telegram_2fa("secret-pw", "temp-after-otp")
     assert result["status"] == "authenticated"
@@ -181,7 +196,9 @@ async def test_verify_telegram_2fa_success_and_bad_password(monkeypatch, telegra
 
     fake_bad = FakeTelegramClient()
     fake_bad.sign_in_exc = PasswordHashInvalidError(request=None)
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake_bad)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake_bad
+    )
 
     with pytest.raises(TelegramAuthError):
         await telegram.verify_telegram_2fa("wrong", "temp-after-otp")
@@ -192,22 +209,42 @@ async def test_verify_telegram_2fa_success_and_bad_password(monkeypatch, telegra
 async def test_list_telegram_dialogs(monkeypatch, telegram_env):
     fake = FakeTelegramClient()
     fake.dialogs = [
-        SimpleNamespace(id=101, name="Ayoub", is_group=False, is_user=True, unread_count=2),
-        SimpleNamespace(id=-202, name="ENSIA Group", is_group=True, is_user=False, unread_count=0),
+        SimpleNamespace(
+            id=101, name="Ayoub", is_group=False, is_user=True, unread_count=2
+        ),
+        SimpleNamespace(
+            id=-202, name="ENSIA Group", is_group=True, is_user=False, unread_count=0
+        ),
     ]
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
     dialogs = await telegram.list_telegram_dialogs("auth-session", limit=10)
 
     assert dialogs == [
-        {"chat_id": 101, "name": "Ayoub", "is_group": False, "is_user": True, "unread_count": 2},
-        {"chat_id": -202, "name": "ENSIA Group", "is_group": True, "is_user": False, "unread_count": 0},
+        {
+            "chat_id": 101,
+            "name": "Ayoub",
+            "is_group": False,
+            "is_user": True,
+            "unread_count": 2,
+        },
+        {
+            "chat_id": -202,
+            "name": "ENSIA Group",
+            "is_group": True,
+            "is_user": False,
+            "unread_count": 0,
+        },
     ]
     assert fake.disconnected is True
 
 
 @pytest.mark.asyncio
-async def test_fetch_telegram_history_normalizes_and_disconnects_on_flood(monkeypatch, telegram_env):
+async def test_fetch_telegram_history_normalizes_and_disconnects_on_flood(
+    monkeypatch, telegram_env
+):
     ts = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
     fake = FakeTelegramClient()
     fake.messages = [
@@ -215,20 +252,38 @@ async def test_fetch_telegram_history_normalizes_and_disconnects_on_flood(monkey
         SimpleNamespace(id=2, sender_id=12345, out=True, raw_text="Labas", date=ts),
         SimpleNamespace(id=3, sender_id=101, out=False, raw_text="", date=ts),
     ]
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
-    messages = await telegram.fetch_telegram_history("auth-session", chat_id=101, limit=50)
+    messages = await telegram.fetch_telegram_history(
+        "auth-session", chat_id=101, limit=50
+    )
 
     assert messages == [
-        {"id": 1, "sender_id": 101, "is_me": False, "text": "Salam", "timestamp": ts.isoformat()},
-        {"id": 2, "sender_id": 12345, "is_me": True, "text": "Labas", "timestamp": ts.isoformat()},
+        {
+            "id": 1,
+            "sender_id": 101,
+            "is_me": False,
+            "text": "Salam",
+            "timestamp": ts.isoformat(),
+        },
+        {
+            "id": 2,
+            "sender_id": 12345,
+            "is_me": True,
+            "text": "Labas",
+            "timestamp": ts.isoformat(),
+        },
     ]
     assert fake.disconnected is True
 
     flood_client = FakeTelegramClient()
     flood_err = FloodWaitError(request=None, capture=42)
     flood_client.history_exc = flood_err
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: flood_client)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: flood_client
+    )
 
     with pytest.raises(TelegramRateLimitError) as exc_info:
         await telegram.fetch_telegram_history("auth-session", chat_id=101)
@@ -249,19 +304,33 @@ async def test_fetch_telegram_history_resolves_peer_via_dialogs_and_rejects_bad_
     class UncachedPeerClient(FakeTelegramClient):
         async def iter_messages(self, chat_id, limit: int = 500):
             if chat_id == 999:
-                raise ValueError("Could not find the input entity for PeerUser(user_id=999)")
+                raise ValueError(
+                    "Could not find the input entity for PeerUser(user_id=999)"
+                )
             assert chat_id is resolved_marker
             for msg in self.messages[:limit]:
                 yield msg
 
     fake = UncachedPeerClient()
     fake.dialogs = [SimpleNamespace(id=999, input_entity=resolved_marker)]
-    fake.messages = [SimpleNamespace(id=10, sender_id=999, out=False, raw_text="Wesh", date=ts)]
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    fake.messages = [
+        SimpleNamespace(id=10, sender_id=999, out=False, raw_text="Wesh", date=ts)
+    ]
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
-    messages = await telegram.fetch_telegram_history("auth-session", chat_id=999, limit=10)
+    messages = await telegram.fetch_telegram_history(
+        "auth-session", chat_id=999, limit=10
+    )
     assert messages == [
-        {"id": 10, "sender_id": 999, "is_me": False, "text": "Wesh", "timestamp": ts.isoformat()}
+        {
+            "id": 10,
+            "sender_id": 999,
+            "is_me": False,
+            "text": "Wesh",
+            "timestamp": ts.isoformat(),
+        }
     ]
     assert fake.disconnected is True
 
@@ -276,11 +345,17 @@ async def test_fetch_telegram_history_resolves_peer_via_dialogs_and_rejects_bad_
 
 
 @pytest.mark.asyncio
-async def test_send_and_resend_telegram_code_include_delivery_metadata(monkeypatch, telegram_env):
+async def test_send_and_resend_telegram_code_include_delivery_metadata(
+    monkeypatch, telegram_env
+):
     fake = FakeTelegramClient()
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
-    resent = await telegram.resend_telegram_code("+213550000000", "hash-123", "temp-session")
+    resent = await telegram.resend_telegram_code(
+        "+213550000000", "hash-123", "temp-session"
+    )
     assert resent == {
         "phone_code_hash": "hash-resent",
         "temp_session": "temp-resent",
@@ -289,7 +364,9 @@ async def test_send_and_resend_telegram_code_include_delivery_metadata(monkeypat
     }
     assert fake.disconnected is True
 
-    cancelled = await telegram.cancel_telegram_code("+213550000000", "hash-123", "temp-session")
+    cancelled = await telegram.cancel_telegram_code(
+        "+213550000000", "hash-123", "temp-session"
+    )
     assert cancelled is True
     assert fake.disconnected is True
 
@@ -318,7 +395,9 @@ def test_create_client_passes_device_metadata(monkeypatch, telegram_env):
 @pytest.mark.asyncio
 async def test_open_client_disconnects_on_exit(monkeypatch, telegram_env):
     fake = FakeTelegramClient()
-    monkeypatch.setattr(telegram.TelegramBridge, "_create_client", lambda self, s=None: fake)
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake
+    )
 
     bridge = telegram.TelegramBridge(123456, "hash-abc")
     async with bridge.open_client() as client:

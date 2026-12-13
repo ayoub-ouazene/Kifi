@@ -23,7 +23,9 @@ def _resolve_google_client() -> GoogleOAuth:
             "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI "
             "must be set in backend/.env"
         )
-    return GoogleOAuth(client_id=client_id, client_secret=client_secret, redirect_uri=redirect_uri)
+    return GoogleOAuth(
+        client_id=client_id, client_secret=client_secret, redirect_uri=redirect_uri
+    )
 
 
 def _resolve_meta_client() -> MetaOAuth:
@@ -38,7 +40,9 @@ def _resolve_meta_client() -> MetaOAuth:
     return MetaOAuth(app_id=app_id, app_secret=app_secret, redirect_uri=redirect_uri)
 
 
-def _capture_localhost_callback(redirect_uri: str, timeout: float = 180.0) -> dict[str, list[str]]:
+def _capture_localhost_callback(
+    redirect_uri: str, timeout: float = 180.0
+) -> dict[str, list[str]]:
     """Run a temporary one-shot HTTP server to capture an OAuth callback locally.
 
     Args:
@@ -92,7 +96,9 @@ def _capture_localhost_callback(redirect_uri: str, timeout: float = 180.0) -> di
             server.handle_request()
             elapsed += 0.5
             if elapsed >= timeout:
-                raise TimeoutError(f"Timed out waiting for OAuth callback on {redirect_uri}")
+                raise TimeoutError(
+                    f"Timed out waiting for OAuth callback on {redirect_uri}"
+                )
     finally:
         server.server_close()
 
@@ -146,7 +152,9 @@ async def run_oauth_flow(
         open_browser: Whether to automatically open the login URL in the default browser.
         manual: If ``True``, skip the temporary local callback server and prompt to paste.
     """
-    client = _resolve_google_client() if provider == "google" else _resolve_meta_client()
+    client = (
+        _resolve_google_client() if provider == "google" else _resolve_meta_client()
+    )
     state = generate_state()
     login_url = client.get_login_url(state)
 
@@ -166,7 +174,9 @@ async def run_oauth_flow(
                 print("Opening browser for login...")
                 webbrowser.open(login_url)
             print(f"Waiting for callback on {client.redirect_uri} ...")
-            params = await asyncio.to_thread(_capture_localhost_callback, client.redirect_uri)
+            params = await asyncio.to_thread(
+                _capture_localhost_callback, client.redirect_uri
+            )
             error = (params.get("error") or [None])[0]
             if error:
                 raise ValueError(f"Provider returned an error: {error}")
