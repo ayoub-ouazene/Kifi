@@ -11,10 +11,23 @@ class TelegramCodeSent(BaseModel):
     Attributes:
         phone_code_hash: Hash returned by Telegram to match the OTP verification step.
         temp_session: Ephemeral Telethon ``StringSession`` captured after requesting the code.
+        delivery_type: Telethon ``SentCodeType*`` class name indicating how Telegram
+            dispatched the code (e.g., ``SentCodeTypeApp`` or ``SentCodeTypeSms``).
+        next_type: Optional fallback ``CodeType*`` available via resend.
+        timeout: Optional cooldown in seconds before a resend is allowed.
     """
 
     phone_code_hash: str = Field(description="Telegram phone_code_hash for sign_in.")
     temp_session: str = Field(description="Serialized temporary StringSession.")
+    delivery_type: str | None = Field(
+        default=None, description="Telegram SentCodeType class name."
+    )
+    next_type: str | None = Field(
+        default=None, description="Fallback CodeType class name for resend."
+    )
+    timeout: int | None = Field(
+        default=None, description="Seconds before resend_code is permitted."
+    )
 
 
 class TelegramUserInfo(BaseModel):

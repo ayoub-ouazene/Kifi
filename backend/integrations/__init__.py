@@ -31,8 +31,10 @@ from .schemas import (
 )
 from .telegram import (
     TelegramBridge,
+    cancel_telegram_code,
     fetch_telegram_history,
     list_telegram_dialogs,
+    resend_telegram_code,
     send_telegram_code,
     verify_telegram_2fa,
     verify_telegram_code,
@@ -58,6 +60,7 @@ __all__ = [
     "TelegramMessage",
     "TelegramRateLimitError",
     "TelegramUserInfo",
+    "cancel_telegram_code",
     "exchange_reddit_code",
     "fetch_reddit_pms",
     "fetch_telegram_history",
@@ -65,6 +68,7 @@ __all__ = [
     "get_reddit_user_profile",
     "list_telegram_dialogs",
     "refresh_reddit_token",
+    "resend_telegram_code",
     "send_telegram_code",
     "verify_telegram_2fa",
     "verify_telegram_code",

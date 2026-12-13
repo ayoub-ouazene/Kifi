@@ -11,6 +11,7 @@ COPY auth ./auth
 COPY db ./db
 COPY ingestion ./ingestion
 COPY integrations ./integrations
+COPY rag_bridge ./rag_bridge
 COPY scripts ./scripts
 
 RUN pip install --no-cache-dir --upgrade pip \
