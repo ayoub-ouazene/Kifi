@@ -203,48 +203,13 @@ async def playground_ws(websocket: WebSocket, persona_id: str, user_id: str):
         await websocket.send_json({"type": "error", "code": "UNAVAILABLE", "message": "RAG offline"})
 ```
 
-### Usage 2: Developer REST API & Live Social Egress (`live_reply` / `summarize`)
+### Usage 2: Developer REST API (`POST /api/v1/agents/{persona_id}/generate-reply`) — Already Implemented
 
-```python
-from rag_bridge import (
-    DoneEvent,
-    ErrorEvent,
-    EscalateEvent,
-    InferenceRequest,
-    MessagePartEvent,
-    TokenEvent,
-)
+Implemented in `backend/app/routers/agents.py`, `backend/app/schemas/agents.py`, and `backend/app/services/developer_inference.py` (and `RAGWebSocketBridge` is wired into `backend/app/main.py` lifespan + `get_rag_bridge` dependency):
 
-
-async def generate_reply_from_bridge(bridge, req: InferenceRequest) -> dict:
-    parts: list[MessagePartEvent] = []
-    token_chunks: list[str] = []
-
-    async for event in bridge.stream_inference(req, timeout=30.0):
-        if isinstance(event, TokenEvent):
-            token_chunks.append(event.chunk)
-        elif isinstance(event, MessagePartEvent):
-            parts.append(event)
-        elif isinstance(event, EscalateEvent):
-            # Pause automated replies and trigger the Telegram Escalation Bot + EscalationLog
-            return {
-                "escalated": True,
-                "reason": event.reason,
-                "confidence": event.confidence,
-                "messages_to_send": [],
-            }
-        elif isinstance(event, ErrorEvent):
-            raise RuntimeError(f"RAG inference error [{event.code}]: {event.message}")
-        elif isinstance(event, DoneEvent):
-            parts.sort(key=lambda p: p.part_index)
-            messages_to_send = [p.text for p in parts] or ["".join(token_chunks)]
-            return {
-                "escalated": False,
-                "confidence": event.confidence,
-                "tokens_used": event.tokens_used,
-                "messages_to_send": messages_to_send,
-            }
-```
+- **Auth:** Accepts `X-API-Key` (SHA-256 matched against `Persona.api_key_hash`) or JWT `Bearer`/cookie (verifying `Persona.user_id`). Ready for Chouaib's `POST/GET /keys` management routes and Redis rate-limiting middleware.
+- **Validation & Debouncing:** Accepts `message` (str) or `messages` (list of strings or `{sender, text, timestamp}` turns), debounces same-sender turns within 120s, and checks `persona.is_active`, `persona.status == ready`, and `persona.limit_balance`.
+- **Execution & Bursts:** Streams via `RAGWebSocketBridge.stream_inference()`, preserves `MessagePartEvent` ordering or splits token streams into natural texting bubbles (`messages_to_send`), and returns `escalated=True` + `escalation_reason` + `confidence_score` on `EscalateEvent`.
 
 ### Bridge Exceptions -> HTTP Status Mapping
 

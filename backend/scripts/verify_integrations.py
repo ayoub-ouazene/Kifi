@@ -47,7 +47,9 @@ def _describe_telegram_delivery(sent: dict) -> None:
     elif delivery == "SentCodeTypeEmailCode":
         print("-> Check your Telegram recovery email inbox.")
     elif delivery == "SentCodeTypeSetUpEmailRequired":
-        print("-> Telegram requires setting up a login email in the official app first.")
+        print(
+            "-> Telegram requires setting up a login email in the official app first."
+        )
 
 
 async def run_telegram_flow(session_string: str | None = None) -> None:
@@ -95,13 +97,17 @@ async def run_telegram_flow(session_string: str | None = None) -> None:
                     phone_code_hash=sent_info["phone_code_hash"],
                 )
             except SessionPasswordNeededError:
-                password = input("2FA enabled. Enter your Telegram cloud password: ").strip()
+                password = input(
+                    "2FA enabled. Enter your Telegram cloud password: "
+                ).strip()
                 user = await client.sign_in(password=password)
 
             if user is None:
                 user = await client.get_me()
             resolved_session = client.session.save()
-            print("Authenticated user:", _build_user_info(user).model_dump_json(indent=2))
+            print(
+                "Authenticated user:", _build_user_info(user).model_dump_json(indent=2)
+            )
             print(
                 "\nSave this StringSession locally for future test runs "
                 "(keep it secret!):\n"
@@ -111,16 +117,24 @@ async def run_telegram_flow(session_string: str | None = None) -> None:
     dialogs = await list_telegram_dialogs(resolved_session, limit=20)
     print(f"\nFound {len(dialogs)} dialogs:")
     for dialog in dialogs:
-        kind = "user" if dialog["is_user"] else ("group" if dialog["is_group"] else "channel")
+        kind = (
+            "user"
+            if dialog["is_user"]
+            else ("group" if dialog["is_group"] else "channel")
+        )
         print(
             f"  - [{dialog['chat_id']}] ({kind}) {dialog['name']} "
             f"(unread={dialog['unread_count']})"
         )
 
     if dialogs:
-        raw_chat_id = input("\nEnter chat_id to fetch history (blank for first): ").strip()
+        raw_chat_id = input(
+            "\nEnter chat_id to fetch history (blank for first): "
+        ).strip()
         chat_id = int(raw_chat_id) if raw_chat_id else dialogs[0]["chat_id"]
-        messages = await fetch_telegram_history(resolved_session, chat_id=chat_id, limit=20)
+        messages = await fetch_telegram_history(
+            resolved_session, chat_id=chat_id, limit=20
+        )
         print(f"\nFetched {len(messages)} text messages:")
         print(json.dumps(messages[:5], indent=2, ensure_ascii=False))
 
@@ -132,7 +146,9 @@ async def run_reddit_flow() -> None:
     print("Open this URL in your browser and authorize the app:\n")
     print(auth_url)
 
-    callback = input("\nPaste the full callback URL (or just the `code` value): ").strip()
+    callback = input(
+        "\nPaste the full callback URL (or just the `code` value): "
+    ).strip()
     if callback.startswith("http"):
         parsed = parse_qs(urlparse(callback).query)
         incoming_state = (parsed.get("state") or [None])[0]
@@ -159,7 +175,9 @@ async def run_reddit_flow() -> None:
 
 async def main() -> None:
     """Parse CLI arguments and run the chosen integration verification flow."""
-    parser = argparse.ArgumentParser(description="Verify Kifi Telegram & Reddit integrations.")
+    parser = argparse.ArgumentParser(
+        description="Verify Kifi Telegram & Reddit integrations."
+    )
     parser.add_argument(
         "provider",
         choices=["telegram", "reddit", "all"],

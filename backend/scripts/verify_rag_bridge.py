@@ -28,14 +28,21 @@ def _resolve_ws_settings(
 ) -> tuple[str, str]:
     """Resolve WebSocket URL and API key for local real-time terminal testing."""
     resolved_url = ws_url or os.getenv("RAG_WS_URL") or settings.rag_ws_url
-    resolved_key = api_key or os.getenv("RAG_WS_API_KEY") or settings.rag_ws_api_key or "dev-secret"
+    resolved_key = (
+        api_key
+        or os.getenv("RAG_WS_API_KEY")
+        or settings.rag_ws_api_key
+        or "dev-secret"
+    )
     return resolved_url, resolved_key
 
 
 async def run_mock_server(host: str, port: int, path: str, api_key: str) -> None:
     """Run a local mock RAG WebSocket server with simulated streaming latency."""
 
-    def process_request(connection: ServerConnection, request: Request) -> Response | None:
+    def process_request(
+        connection: ServerConnection, request: Request
+    ) -> Response | None:
         if request.path != path:
             return connection.respond(HTTPStatus.NOT_FOUND, "Not Found\n")
         if request.headers.get("Authorization") != f"Bearer {api_key}":
@@ -48,8 +55,12 @@ async def run_mock_server(host: str, port: int, path: str, api_key: str) -> None
             async for raw in websocket:
                 req = json.loads(raw)
                 rid = req["request_id"]
-                last_text = (req.get("conversation_history") or [{}])[-1].get("text", "")
-                print(f"[mock-rag] Received request_id={rid} mode={req['mode']} text={last_text!r}")
+                last_text = (req.get("conversation_history") or [{}])[-1].get(
+                    "text", ""
+                )
+                print(
+                    f"[mock-rag] Received request_id={rid} mode={req['mode']} text={last_text!r}"
+                )
 
                 if "money" in last_text.lower() or "ccp" in last_text.lower():
                     await asyncio.sleep(0.25)
@@ -65,7 +76,15 @@ async def run_mock_server(host: str, port: int, path: str, api_key: str) -> None
                     )
                     continue
 
-                chunks = ["Wlh ", "rani ", "chweya ", "m9iyo9 ", "doka, ", "ghedwa ", "nahdro!"]
+                chunks = [
+                    "Wlh ",
+                    "rani ",
+                    "chweya ",
+                    "m9iyo9 ",
+                    "doka, ",
+                    "ghedwa ",
+                    "nahdro!",
+                ]
                 for chunk in chunks:
                     await asyncio.sleep(0.15)
                     await websocket.send(
@@ -130,7 +149,11 @@ async def run_interactive_client(ws_url: str, api_key: str, mode: str) -> None:
                 contact_id="contact-local",
                 mode=mode,
                 conversation_history=[
-                    {"sender": "Friend", "text": user_text, "timestamp": "2026-12-06T10:00:00Z"}
+                    {
+                        "sender": "Friend",
+                        "text": user_text,
+                        "timestamp": "2026-12-06T10:00:00Z",
+                    }
                 ],
                 metadata={"platform": "cli"},
             )

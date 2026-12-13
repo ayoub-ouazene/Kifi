@@ -23,6 +23,7 @@ class OAuthConfig:
         meta_app_secret: Meta application secret.
         meta_redirect_uri: Meta callback URI.
     """
+
     google_client_id: str | None = os.getenv("GOOGLE_CLIENT_ID")
     google_client_secret: str | None = os.getenv("GOOGLE_CLIENT_SECRET")
     google_redirect_uri: str | None = os.getenv("GOOGLE_REDIRECT_URI")

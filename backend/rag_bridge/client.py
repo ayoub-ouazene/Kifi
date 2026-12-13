@@ -116,7 +116,9 @@ class RAGWebSocketBridge:
                 f"RAG_WS_URL must be a valid ws:// or wss:// URL, got {ws_url!r}"
             )
         if not api_key:
-            raise RAGBridgeConfigError("RAG_WS_API_KEY must be configured before connecting")
+            raise RAGBridgeConfigError(
+                "RAG_WS_API_KEY must be configured before connecting"
+            )
         return ws_url, api_key
 
     async def _open_connection(self, ws_url: str, api_key: str) -> ClientConnection:
@@ -222,12 +224,16 @@ class RAGWebSocketBridge:
             request_id: str | None = None
             with contextlib.suppress(json.JSONDecodeError, TypeError):
                 parsed = json.loads(text)
-                if isinstance(parsed, dict) and isinstance(parsed.get("request_id"), str):
+                if isinstance(parsed, dict) and isinstance(
+                    parsed.get("request_id"), str
+                ):
                     request_id = parsed["request_id"]
 
             if request_id and request_id in self._pending:
                 self._pending[request_id].put_nowait(
-                    RAGBridgeProtocolError(f"Invalid stream event for request {request_id}: {exc}")
+                    RAGBridgeProtocolError(
+                        f"Invalid stream event for request {request_id}: {exc}"
+                    )
                 )
             else:
                 logger.warning("Ignoring invalid RAG WebSocket frame: %s", exc)
@@ -259,7 +265,9 @@ class RAGWebSocketBridge:
             self._connected_event.clear()
             await self._close_active_socket()
             self._fail_pending_streams(
-                RAGBridgeConnectionError("RAG WebSocket connection closed during active stream")
+                RAGBridgeConnectionError(
+                    "RAG WebSocket connection closed during active stream"
+                )
             )
 
             if self._closing:
@@ -282,7 +290,10 @@ class RAGWebSocketBridge:
         """
         attempt = 0
         while not self._closing:
-            if self.max_reconnect_attempts is not None and attempt >= self.max_reconnect_attempts:
+            if (
+                self.max_reconnect_attempts is not None
+                and attempt >= self.max_reconnect_attempts
+            ):
                 logger.error(
                     "Exceeded max_reconnect_attempts (%s) for %s",
                     self.max_reconnect_attempts,
@@ -290,7 +301,9 @@ class RAGWebSocketBridge:
                 )
                 return False
 
-            delay = min(self.reconnect_base_delay * (2**attempt), self.reconnect_max_delay)
+            delay = min(
+                self.reconnect_base_delay * (2**attempt), self.reconnect_max_delay
+            )
             await asyncio.sleep(delay)
             if self._closing:
                 return False
@@ -299,7 +312,9 @@ class RAGWebSocketBridge:
                 self._ws = await self._open_connection(ws_url, api_key)
             except (OSError, WebSocketException) as exc:
                 attempt += 1
-                logger.warning("Reconnect attempt %s failed for %s: %s", attempt, ws_url, exc)
+                logger.warning(
+                    "Reconnect attempt %s failed for %s: %s", attempt, ws_url, exc
+                )
                 continue
 
             self._connected_event.set()
@@ -334,7 +349,9 @@ class RAGWebSocketBridge:
             RAGBridgeProtocolError: If a malformed frame arrives for this request.
         """
         if request.request_id in self._pending:
-            raise RAGBridgeError(f"Duplicate in-flight request_id: {request.request_id}")
+            raise RAGBridgeError(
+                f"Duplicate in-flight request_id: {request.request_id}"
+            )
 
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout

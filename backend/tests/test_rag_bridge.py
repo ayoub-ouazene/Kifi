@@ -44,7 +44,9 @@ def _make_request(
 
 
 def _auth_process_request(expected_token: str):
-    def _process_request(connection: ServerConnection, request: Request) -> Response | None:
+    def _process_request(
+        connection: ServerConnection, request: Request
+    ) -> Response | None:
         if request.path != "/ws/inference":
             return connection.respond(HTTPStatus.NOT_FOUND, "Not Found\n")
         if request.headers.get("Authorization") != f"Bearer {expected_token}":
@@ -56,12 +58,16 @@ def _auth_process_request(expected_token: str):
 
 def test_missing_or_invalid_config_raises(monkeypatch):
     monkeypatch.delenv("RAG_WS_API_KEY", raising=False)
-    monkeypatch.setattr("rag_bridge.client.settings", RAGBridgeConfig(rag_ws_api_key=None))
+    monkeypatch.setattr(
+        "rag_bridge.client.settings", RAGBridgeConfig(rag_ws_api_key=None)
+    )
     bridge = RAGWebSocketBridge()
     with pytest.raises(RAGBridgeConfigError):
         bridge._resolve_credentials()
 
-    bad_url_bridge = RAGWebSocketBridge(ws_url="http://localhost:8001", api_key="secret")
+    bad_url_bridge = RAGWebSocketBridge(
+        ws_url="http://localhost:8001", api_key="secret"
+    )
     with pytest.raises(RAGBridgeConfigError):
         bad_url_bridge._resolve_credentials()
 
@@ -111,7 +117,12 @@ async def test_stream_darija_tokens_message_parts_and_done():
                     "text": "Ghedwa nchlh nahdro",
                     "part_index": 1,
                 },
-                {"type": "done", "request_id": rid, "tokens_used": 42, "confidence": 0.94},
+                {
+                    "type": "done",
+                    "request_id": rid,
+                    "tokens_used": 42,
+                    "confidence": 0.94,
+                },
             ]
             for frame in frames:
                 await websocket.send(json.dumps(frame))
@@ -215,6 +226,7 @@ async def test_concurrent_multiplexing_isolates_requests():
             ws_url=f"ws://127.0.0.1:{port}/ws/inference",
             api_key="test-key",
         ) as bridge:
+
             async def collect(req: InferenceRequest):
                 return [ev async for ev in bridge.stream_inference(req)]
 
@@ -303,7 +315,14 @@ async def test_auto_reconnect_after_server_drop_and_clean_disconnect():
                 await websocket.close(code=1011, reason="simulated drop")
                 return
             await websocket.send(
-                json.dumps({"type": "done", "request_id": rid, "tokens_used": 7, "confidence": 0.8})
+                json.dumps(
+                    {
+                        "type": "done",
+                        "request_id": rid,
+                        "tokens_used": 7,
+                        "confidence": 0.8,
+                    }
+                )
             )
 
     async with websockets.serve(
@@ -324,7 +343,9 @@ async def test_auto_reconnect_after_server_drop_and_clean_disconnect():
         await bridge.connect()
         try:
             with pytest.raises(RAGBridgeConnectionError):
-                async for _ in bridge.stream_inference(_make_request(request_id="drop-1"), timeout=2.0):
+                async for _ in bridge.stream_inference(
+                    _make_request(request_id="drop-1"), timeout=2.0
+                ):
                     pass
 
             for _ in range(20):

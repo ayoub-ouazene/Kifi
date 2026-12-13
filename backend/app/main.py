@@ -8,19 +8,29 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.routers import auth, health, integrations
+from app.routers import agents, auth, health, integrations
 from app.services.state_store import RedisStateStore, StateStore
 from db.session import engine
+from rag_bridge import (
+    RAGBridgeConfigError,
+    RAGBridgeConnectionError,
+    RAGWebSocketBridge,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(state_store: StateStore | None = None) -> FastAPI:
+def create_app(
+    state_store: StateStore | None = None,
+    rag_bridge: RAGWebSocketBridge | None = None,
+) -> FastAPI:
     """Create and configure the Kifi FastAPI application.
 
     Args:
         state_store: Optional custom state store (useful for injecting an
             in-memory store in unit tests).
+        rag_bridge: Optional custom :class:`~rag_bridge.RAGWebSocketBridge`
+            instance (useful for injecting a test bridge).
 
     Returns:
         Configured :class:`fastapi.FastAPI` instance.
@@ -30,11 +40,24 @@ def create_app(state_store: StateStore | None = None) -> FastAPI:
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         settings = get_settings()
         owns_store = state_store is None
+        owns_bridge = rag_bridge is None
         if getattr(application.state, "state_store", None) is None:
             application.state.state_store = RedisStateStore(settings.redis_url)
+        if owns_bridge and not application.state.rag_bridge.is_connected:
+            try:
+                await application.state.rag_bridge.connect()
+            except (RAGBridgeConfigError, RAGBridgeConnectionError) as exc:
+                logger.warning(
+                    "RAG WebSocket bridge did not connect on startup: %s", exc
+                )
         try:
             yield
         finally:
+            if (
+                owns_bridge
+                and getattr(application.state, "rag_bridge", None) is not None
+            ):
+                await application.state.rag_bridge.disconnect()
             if (
                 owns_store
                 and getattr(application.state, "state_store", None) is not None
@@ -50,6 +73,9 @@ def create_app(state_store: StateStore | None = None) -> FastAPI:
     )
     if state_store is not None:
         application.state.state_store = state_store
+    application.state.rag_bridge = (
+        rag_bridge if rag_bridge is not None else RAGWebSocketBridge()
+    )
 
     @application.exception_handler(Exception)
     async def unhandled_exception_handler(
@@ -65,6 +91,7 @@ def create_app(state_store: StateStore | None = None) -> FastAPI:
     application.include_router(health.router)
     application.include_router(auth.router)
     application.include_router(integrations.router)
+    application.include_router(agents.router)
     return application
 
 

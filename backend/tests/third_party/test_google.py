@@ -21,8 +21,15 @@ def test_google_login_url(google):
 @pytest.mark.asyncio
 @respx.mock
 async def test_google_profile(google):
-    respx.post(google.token_url).mock(return_value=httpx.Response(200, json={"access_token": "token"}))
-    respx.get(google.userinfo_url).mock(return_value=httpx.Response(200, json={"sub": "1", "email": "a@b.com", "name": "A", "picture": "https://x"}))
+    respx.post(google.token_url).mock(
+        return_value=httpx.Response(200, json={"access_token": "token"})
+    )
+    respx.get(google.userinfo_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={"sub": "1", "email": "a@b.com", "name": "A", "picture": "https://x"},
+        )
+    )
     profile = await google.get_user_profile("code")
     assert profile.provider == "google"
     assert profile.provider_user_id == "1"

@@ -45,7 +45,9 @@ class TelegramUserInfo(BaseModel):
     username: str | None = Field(default=None, description="Telegram username, if set.")
     first_name: str | None = Field(default=None, description="First name, if set.")
     last_name: str | None = Field(default=None, description="Last name, if set.")
-    phone: str | None = Field(default=None, description="Account phone number, if available.")
+    phone: str | None = Field(
+        default=None, description="Account phone number, if available."
+    )
 
 
 class TelegramAuthResult(BaseModel):
@@ -105,7 +107,9 @@ class TelegramMessage(BaseModel):
     sender_id: int | None = Field(default=None, description="Sender ID, if available.")
     is_me: bool = Field(description="True if sent by the authenticated account.")
     text: str = Field(description="Message text body.")
-    timestamp: str | None = Field(default=None, description="ISO-8601 timestamp string.")
+    timestamp: str | None = Field(
+        default=None, description="ISO-8601 timestamp string."
+    )
 
 
 class RedditTokenResponse(BaseModel):
@@ -153,10 +157,14 @@ class RedditPrivateMessage(BaseModel):
     """
 
     id: str = Field(description="Reddit PM ID.")
-    thread_id: str = Field(description="Thread identifier grouped by first_message_name.")
+    thread_id: str = Field(
+        description="Thread identifier grouped by first_message_name."
+    )
     author: str | None = Field(default=None, description="Message author username.")
     dest: str | None = Field(default=None, description="Message recipient username.")
-    is_me: bool = Field(description="True if authored by the authenticated Reddit user.")
+    is_me: bool = Field(
+        description="True if authored by the authenticated Reddit user."
+    )
     subject: str = Field(default="", description="Private message subject.")
     body: str = Field(default="", description="Private message body text.")
     created_utc: float = Field(description="UTC creation timestamp in seconds.")

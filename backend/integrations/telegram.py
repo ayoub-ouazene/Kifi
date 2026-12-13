@@ -55,11 +55,15 @@ def _resolve_credentials(
             try:
                 resolved_id = int(env_id.strip())
             except ValueError as exc:
-                raise IntegrationConfigError("TELEGRAM_API_ID must be an integer") from exc
+                raise IntegrationConfigError(
+                    "TELEGRAM_API_ID must be an integer"
+                ) from exc
         else:
             resolved_id = settings.telegram_api_id
 
-    resolved_hash = api_hash or os.getenv("TELEGRAM_API_HASH") or settings.telegram_api_hash
+    resolved_hash = (
+        api_hash or os.getenv("TELEGRAM_API_HASH") or settings.telegram_api_hash
+    )
 
     if not resolved_id or not resolved_hash:
         raise IntegrationConfigError(
@@ -142,7 +146,9 @@ class TelegramBridge:
             TelegramAuthError: If ``session_string`` is malformed.
         """
         try:
-            session = StringSession(session_string) if session_string else StringSession()
+            session = (
+                StringSession(session_string) if session_string else StringSession()
+            )
         except ValueError as exc:
             raise TelegramAuthError("Invalid Telegram session string") from exc
         return TelegramClient(
@@ -157,7 +163,9 @@ class TelegramBridge:
         )
 
     @asynccontextmanager
-    async def open_client(self, session_string: str | None = None) -> AsyncIterator[TelegramClient]:
+    async def open_client(
+        self, session_string: str | None = None
+    ) -> AsyncIterator[TelegramClient]:
         """Keep a single ``TelegramClient`` connected across a multi-step flow.
 
         Useful for interactive CLI or single-worker handshakes where keeping the
@@ -221,7 +229,9 @@ class TelegramBridge:
                 retry_after=exc.seconds,
             ) from exc
         except RPCError as exc:
-            raise TelegramIntegrationError(f"Telegram send_code_request failed: {exc}") from exc
+            raise TelegramIntegrationError(
+                f"Telegram send_code_request failed: {exc}"
+            ) from exc
         finally:
             await client.disconnect()
 
@@ -265,7 +275,9 @@ class TelegramBridge:
                 retry_after=exc.seconds,
             ) from exc
         except RPCError as exc:
-            raise TelegramIntegrationError(f"Telegram ResendCodeRequest failed: {exc}") from exc
+            raise TelegramIntegrationError(
+                f"Telegram ResendCodeRequest failed: {exc}"
+            ) from exc
         finally:
             await client.disconnect()
 
@@ -299,7 +311,9 @@ class TelegramBridge:
             )
             return bool(result)
         except RPCError as exc:
-            raise TelegramIntegrationError(f"Telegram CancelCodeRequest failed: {exc}") from exc
+            raise TelegramIntegrationError(
+                f"Telegram CancelCodeRequest failed: {exc}"
+            ) from exc
         finally:
             await client.disconnect()
 
@@ -346,7 +360,9 @@ class TelegramBridge:
             if user is None:
                 user = await client.get_me()
             if user is None:
-                raise TelegramAuthError("Telegram sign_in succeeded without returning a user")
+                raise TelegramAuthError(
+                    "Telegram sign_in succeeded without returning a user"
+                )
 
             result = TelegramAuthResult(
                 status="authenticated",
@@ -355,7 +371,9 @@ class TelegramBridge:
             )
             return result.model_dump(exclude_none=True)
         except (PhoneCodeInvalidError, PhoneCodeExpiredError) as exc:
-            raise TelegramAuthError("Invalid or expired Telegram verification code") from exc
+            raise TelegramAuthError(
+                "Invalid or expired Telegram verification code"
+            ) from exc
         except FloodWaitError as exc:
             raise TelegramRateLimitError(
                 f"Telegram rate limit exceeded; retry after {exc.seconds} seconds",
@@ -405,7 +423,9 @@ class TelegramBridge:
                 retry_after=exc.seconds,
             ) from exc
         except RPCError as exc:
-            raise TelegramIntegrationError(f"Telegram 2FA sign_in failed: {exc}") from exc
+            raise TelegramIntegrationError(
+                f"Telegram 2FA sign_in failed: {exc}"
+            ) from exc
         finally:
             await client.disconnect()
 
@@ -435,7 +455,11 @@ class TelegramBridge:
             async for dialog in client.iter_dialogs(limit=limit):
                 normalized = TelegramDialog(
                     chat_id=int(dialog.id),
-                    name=str(getattr(dialog, "name", "") or getattr(dialog, "title", "") or ""),
+                    name=str(
+                        getattr(dialog, "name", "")
+                        or getattr(dialog, "title", "")
+                        or ""
+                    ),
                     is_group=bool(getattr(dialog, "is_group", False)),
                     is_user=bool(getattr(dialog, "is_user", False)),
                     unread_count=int(getattr(dialog, "unread_count", 0) or 0),
@@ -448,7 +472,9 @@ class TelegramBridge:
                 retry_after=exc.seconds,
             ) from exc
         except RPCError as exc:
-            raise TelegramIntegrationError(f"Failed to list Telegram dialogs: {exc}") from exc
+            raise TelegramIntegrationError(
+                f"Failed to list Telegram dialogs: {exc}"
+            ) from exc
         finally:
             await client.disconnect()
 
@@ -539,7 +565,9 @@ class TelegramBridge:
                 retry_after=exc.seconds,
             ) from exc
         except RPCError as exc:
-            raise TelegramIntegrationError(f"Failed to fetch Telegram history: {exc}") from exc
+            raise TelegramIntegrationError(
+                f"Failed to fetch Telegram history: {exc}"
+            ) from exc
         finally:
             await client.disconnect()
 
