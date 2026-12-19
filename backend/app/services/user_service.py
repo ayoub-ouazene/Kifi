@@ -23,6 +23,10 @@ class InactiveUserError(Exception):
     """Raised when a soft-disabled user attempts to authenticate."""
 
 
+class EmailConflictError(Exception):
+    """Raised when an OAuth email collides with a local or different-provider account."""
+
+
 def normalize_email(email: str) -> str:
     """Normalize an email address for consistent case-insensitive lookup.
 
@@ -127,20 +131,29 @@ async def authenticate_local_user(
 async def upsert_oauth_user(
     session: AsyncSession,
     profile: OAuthUserProfile,
+    *,
+    email_verified: bool = False,
 ) -> User:
     """Find or create a ``User`` for a verified Google or Meta OAuth profile.
 
-    Looks up first by ``(auth_provider, provider_user_id)``, then falls back to
-    normalized ``email`` when provided, and otherwise creates a new SSO user.
+    Looks up strictly by ``(auth_provider, provider_user_id)`` first. If no
+    provider match exists and ``profile.email`` is set, checks for an existing
+    account with that normalized email: cross-provider or unverified email
+    matches raise :class:`EmailConflictError` rather than silently logging into
+    an existing local or other-provider account.
 
     Args:
         session: Active async database session.
         profile: Normalized profile returned by ``GoogleOAuth`` or ``MetaOAuth``.
+        email_verified: Whether the caller verified email ownership before
+            binding an existing same-provider row with missing ``provider_user_id``.
 
     Returns:
         Persisted internal :class:`~db.models.User`.
 
     Raises:
+        EmailConflictError: If ``profile.email`` collides with an existing local
+            or different-provider user, or an unverified same-provider row.
         InactiveUserError: If the matched user account is disabled.
     """
     provider = AuthProvider(profile.provider)
@@ -154,17 +167,21 @@ async def upsert_oauth_user(
     )
 
     if user is None and normalized_email is not None:
-        user = await session.scalar(
+        existing = await session.scalar(
             select(User).where(func.lower(User.email) == normalized_email)
         )
-        if (
-            user is not None
-            and user.auth_provider == provider
-            and not user.provider_user_id
-        ):
-            user.provider_user_id = profile.provider_user_id
-            await session.commit()
-            await session.refresh(user)
+        if existing is not None:
+            if existing.auth_provider != provider:
+                raise EmailConflictError(
+                    "An account with this email already exists with a different sign-in method"
+                )
+            if existing.provider_user_id is None and email_verified:
+                existing.provider_user_id = profile.provider_user_id
+                await session.commit()
+                await session.refresh(existing)
+                user = existing
+            else:
+                raise EmailConflictError("An account with this email already exists")
 
     if user is None:
         user = User(
@@ -176,7 +193,7 @@ async def upsert_oauth_user(
         session.add(user)
         try:
             await session.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
             await session.rollback()
             user = await session.scalar(
                 select(User).where(
@@ -184,12 +201,10 @@ async def upsert_oauth_user(
                     User.provider_user_id == profile.provider_user_id,
                 )
             )
-            if user is None and normalized_email is not None:
-                user = await session.scalar(
-                    select(User).where(func.lower(User.email) == normalized_email)
-                )
             if user is None:
-                raise
+                raise EmailConflictError(
+                    "An account with this email already exists"
+                ) from exc
         else:
             await session.refresh(user)
 

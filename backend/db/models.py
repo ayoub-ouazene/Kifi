@@ -101,6 +101,32 @@ class PersonaStatus(str, enum.Enum):
     failed = "failed"
 
 
+class SocialProvider(str, enum.Enum):
+    """Connected social messaging platforms with persistent credentials.
+
+    Attributes:
+        telegram: Telegram MTProto StringSession connection.
+        reddit: Reddit OAuth2 connection.
+    """
+
+    telegram = "telegram"
+    reddit = "reddit"
+
+
+class SocialConnectionStatus(str, enum.Enum):
+    """Lifecycle status of a persisted social connection.
+
+    Attributes:
+        active: Credentials are active and usable.
+        expired: Credentials expired and need re-authentication.
+        revoked: User disconnected or revoked access.
+    """
+
+    active = "active"
+    expired = "expired"
+    revoked = "revoked"
+
+
 # ---------------------------------------------------------------------------
 # Models
 # ---------------------------------------------------------------------------
@@ -179,6 +205,12 @@ class User(Base):
 
     personas: Mapped[list["Persona"]] = relationship(
         "Persona",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    social_connections: Mapped[list["SocialConnection"]] = relationship(
+        "SocialConnection",
         back_populates="user",
         cascade="all, delete-orphan",
         passive_deletes=True,
@@ -445,4 +477,106 @@ class Message(Base):
         return (
             f"<Message message_id={self.message_id} acc_id={self.acc_id}"
             f" conversation_id={self.conversation_id!r}>"
+        )
+
+
+class SocialConnection(Base):
+    """Encrypted persistent credentials for Telegram and Reddit connections.
+
+    Stores encrypted ``StringSession`` (Telegram) and encrypted OAuth2 tokens
+    (Reddit) in PostgreSQL so credentials survive Redis restarts and cascade
+    delete on user purge.
+    """
+
+    __tablename__ = "social_connections"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider: Mapped[SocialProvider] = mapped_column(
+        Enum(SocialProvider, name="social_provider_enum", validate_strings=True),
+        nullable=False,
+    )
+    external_user_id: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+    external_username: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+    encrypted_session_string: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    encrypted_access_token: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    encrypted_refresh_token: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    granted_scope: Mapped[str | None] = mapped_column(
+        String(512),
+        nullable=True,
+    )
+    status: Mapped[SocialConnectionStatus] = mapped_column(
+        Enum(
+            SocialConnectionStatus,
+            name="social_connection_status_enum",
+            validate_strings=True,
+        ),
+        nullable=False,
+        default=SocialConnectionStatus.active,
+    )
+    last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+        onupdate=_now,
+    )
+
+    user: Mapped["User"] = relationship(
+        "User",
+        back_populates="social_connections",
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "provider",
+            "external_user_id",
+            name="uq_social_connections_user_provider_ext",
+        ),
+        Index("ix_social_connections_user_provider", "user_id", "provider"),
+    )
+
+    def __repr__(self) -> str:
+        """Return a developer-readable representation.
+
+        Returns:
+            String with id, user_id, provider, and status.
+        """
+        return (
+            f"<SocialConnection id={self.id} user_id={self.user_id}"
+            f" provider={self.provider} status={self.status}>"
         )

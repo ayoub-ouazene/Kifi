@@ -6,10 +6,11 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.dependencies import get_db
+from app.dependencies import get_db, get_session_factory
 from app.main import create_app
 from app.services.state_store import InMemoryStateStore
 from db.models import Base
+from rag_bridge import RAGWebSocketBridge
 
 
 def _enable_sqlite_fk(dbapi_conn, _connection_record) -> None:
@@ -62,13 +63,18 @@ async def api_ctx(test_env):
         engine, class_=AsyncSession, expire_on_commit=False
     )
     store = InMemoryStateStore()
-    app = create_app(state_store=store)
+    rag_bridge = RAGWebSocketBridge(
+        ws_url="ws://localhost:8001/ws/inference",
+        api_key="test-rag-ws-key",
+    )
+    app = create_app(state_store=store, rag_bridge=rag_bridge)
 
     async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
         async with session_factory() as session:
             yield session
 
     app.dependency_overrides[get_db] = _override_get_db
+    app.dependency_overrides[get_session_factory] = lambda: session_factory
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:

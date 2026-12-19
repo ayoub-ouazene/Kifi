@@ -8,7 +8,9 @@ import respx
 from sqlalchemy import select
 
 from app.config import get_settings
+from app.main import create_app
 from app.services.security import create_access_token
+from app.services.state_store import InMemoryStateStore
 from db.models import AuthProvider, User
 
 
@@ -184,3 +186,49 @@ async def test_meta_oauth_without_email(api_ctx):
     assert me.status_code == 200
     assert me.json()["email"] is None
     assert me.json()["auth_provider"] == "meta"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_oauth_rejects_cross_provider_email_collision(api_ctx):
+    client = api_ctx["client"]
+
+    reg = await client.post(
+        "/register",
+        json={"email": "taken@example.com", "password": "strong-password-123"},
+    )
+    assert reg.status_code == 201
+
+    login_resp = await client.get("/auth/google/login", follow_redirects=False)
+    state_cookie = login_resp.cookies.get("oauth_state")
+
+    respx.post("https://oauth2.googleapis.com/token").mock(
+        return_value=httpx.Response(200, json={"access_token": "google-tok"})
+    )
+    respx.get("https://openidconnect.googleapis.com/v1/userinfo").mock(
+        return_value=httpx.Response(
+            200,
+            json={"sub": "google-attacker-sub", "email": "taken@example.com"},
+        )
+    )
+
+    cb_resp = await client.get(
+        "/auth/google/callback",
+        params={"code": "auth-code", "state": state_cookie},
+        cookies={"oauth_state": state_cookie},
+        follow_redirects=False,
+    )
+    assert cb_resp.status_code == 409
+    assert not cb_resp.cookies.get("access_token")
+
+
+@pytest.mark.asyncio
+async def test_app_lifespan_wires_rag_bridge_safely(monkeypatch):
+    monkeypatch.setenv("RAG_WS_API_KEY", "")
+    store = InMemoryStateStore()
+    app = create_app(state_store=store)
+    assert hasattr(app.state, "rag_bridge")
+
+    async with app.router.lifespan_context(app):
+        assert app.state.rag_bridge is not None
+        assert app.state.rag_bridge.is_connected is False

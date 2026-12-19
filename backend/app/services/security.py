@@ -131,6 +131,18 @@ def _build_fernet(encryption_key: str) -> Fernet:
         ) from exc
 
 
+def validate_encryption_key(encryption_key: str) -> None:
+    """Validate that ``CREDENTIALS_ENCRYPTION_KEY`` is configured and well-formed.
+
+    Args:
+        encryption_key: Base64-encoded Fernet key from the environment.
+
+    Raises:
+        EncryptionError: If the key is empty or invalid.
+    """
+    _build_fernet(encryption_key)
+
+
 def encrypt_secret(plaintext: str, encryption_key: str) -> str:
     """Encrypt a sensitive credential string with Fernet.
 
