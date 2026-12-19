@@ -26,7 +26,9 @@ class InferenceRequest(BaseModel):
     )
     user_id: str = Field(description="Owner user UUID.")
     persona_id: str = Field(description="Persona identifier.")
-    contact_id: str | None = Field(default=None, description="Optional contact identifier.")
+    contact_id: str | None = Field(
+        default=None, description="Optional contact identifier."
+    )
     mode: Literal["playground", "live_reply", "summarize"] = Field(
         description="Execution mode for the RAG pipeline."
     )

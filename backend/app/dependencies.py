@@ -13,6 +13,7 @@ from app.services.state_store import StateStore
 from app.services.user_service import get_user_by_id
 from db.models import User
 from db.session import get_session
+from rag_bridge import RAGWebSocketBridge
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -31,6 +32,11 @@ def get_app_settings() -> Settings:
 def get_state_store(request: Request) -> StateStore:
     """Retrieve the shared Redis/in-memory state store from ``app.state``."""
     return request.app.state.state_store
+
+
+def get_rag_bridge(request: Request) -> RAGWebSocketBridge:
+    """Retrieve the shared RAG WebSocket bridge from ``app.state``."""
+    return request.app.state.rag_bridge
 
 
 async def get_current_user(

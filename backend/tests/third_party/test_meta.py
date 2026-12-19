@@ -21,8 +21,20 @@ def test_meta_login_url(meta):
 @pytest.mark.asyncio
 @respx.mock
 async def test_meta_profile(meta):
-    respx.get(meta.token_url).mock(return_value=httpx.Response(200, json={"access_token": "token"}))
-    respx.get(meta.profile_url).mock(return_value=httpx.Response(200, json={"id": "1", "email": "a@b.com", "name": "A", "picture": {"data": {"url": "https://x"}}}))
+    respx.get(meta.token_url).mock(
+        return_value=httpx.Response(200, json={"access_token": "token"})
+    )
+    respx.get(meta.profile_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "1",
+                "email": "a@b.com",
+                "name": "A",
+                "picture": {"data": {"url": "https://x"}},
+            },
+        )
+    )
     profile = await meta.get_user_profile("code")
     assert profile.provider == "meta"
     assert profile.provider_user_id == "1"
@@ -33,8 +45,12 @@ async def test_meta_profile(meta):
 @pytest.mark.asyncio
 @respx.mock
 async def test_meta_profile_without_email(meta):
-    respx.get(meta.token_url).mock(return_value=httpx.Response(200, json={"access_token": "token"}))
-    respx.get(meta.profile_url).mock(return_value=httpx.Response(200, json={"id": "2", "name": "A"}))
+    respx.get(meta.token_url).mock(
+        return_value=httpx.Response(200, json={"access_token": "token"})
+    )
+    respx.get(meta.profile_url).mock(
+        return_value=httpx.Response(200, json={"id": "2", "name": "A"})
+    )
     profile = await meta.get_user_profile("code")
     assert profile.email is None
     assert profile.avatar_url is None
