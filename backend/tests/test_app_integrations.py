@@ -540,3 +540,231 @@ async def test_telegram_revoked_session_marks_connection_revoked(api_ctx, monkey
         assert conn is not None
         assert conn.status == SocialConnectionStatus.revoked
         assert conn.encrypted_session_string is None
+
+
+@pytest.mark.asyncio
+async def test_zip_upload_enforces_byte_limit_before_buffering(api_ctx, monkeypatch):
+    client = api_ctx["client"]
+    session_factory = api_ctx["session_factory"]
+    headers, _, persona_id = await _register_and_persona(
+        client, session_factory, "zipcap@example.com"
+    )
+
+    from app.routers import integrations as integrations_router
+
+    monkeypatch.setattr(integrations_router, "MAX_ZIP_UPLOAD_BYTES", 100)
+    monkeypatch.setattr(integrations_router, "_ZIP_READ_CHUNK_BYTES", 32)
+
+    oversized_resp = await client.post(
+        "/api/v1/integrations/zip/upload",
+        headers=headers,
+        data={"persona_id": str(persona_id), "owner_name": "Me"},
+        files={"file": ("big.zip", b"x" * 200, "application/zip")},
+    )
+    assert oversized_resp.status_code == 413
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_reddit_refresh_api_error_returns_502_and_token_error_expires(api_ctx):
+    client = api_ctx["client"]
+    session_factory = api_ctx["session_factory"]
+    headers, user_id, persona_id = await _register_and_persona(
+        client, session_factory, "redditerr@example.com"
+    )
+
+    from app.services.social_store import save_reddit_connection
+
+    async with session_factory() as session:
+        await save_reddit_connection(
+            session=session,
+            encryption_key=api_ctx["fernet_key"],
+            user_id=user_id,
+            tokens={
+                "access_token": "old-acc",
+                "refresh_token": "ref-tok",
+                "expires_in": -10,
+                "scope": "identity",
+            },
+            profile={"id": "r-err", "name": "kifi_err"},
+        )
+
+    # 1. Transient Reddit 503 during refresh -> 502 Bad Gateway (status remains active).
+    respx.post("https://www.reddit.com/api/v1/access_token").mock(
+        return_value=httpx.Response(503)
+    )
+    # Wait: refresh_reddit_token raises RedditTokenError on non-200 HTTP in integrations/reddit.py;
+    # test both RedditAPIError (via monkeypatch) -> 502 and RedditTokenError -> 401 + expired.
+    from app.routers import integrations as integrations_router
+    from integrations.exceptions import RedditAPIError
+
+    async def fake_refresh_api_error(_refresh_tok: str) -> dict:
+        raise RedditAPIError("Reddit upstream 503")
+
+    orig_refresh = integrations_router.refresh_reddit_token
+    integrations_router.refresh_reddit_token = fake_refresh_api_error
+    try:
+        api_err_resp = await client.post(
+            "/api/v1/integrations/reddit/ingest",
+            headers=headers,
+            json={"persona_id": str(persona_id), "max_pages": 1},
+        )
+        assert api_err_resp.status_code == 502
+    finally:
+        integrations_router.refresh_reddit_token = orig_refresh
+
+    # 2. Revoked refresh token (HTTP 400 -> RedditTokenError) -> 401 + connection marked expired.
+    respx.post("https://www.reddit.com/api/v1/access_token").mock(
+        return_value=httpx.Response(400, json={"error": "invalid_grant"})
+    )
+    tok_err_resp = await client.post(
+        "/api/v1/integrations/reddit/ingest",
+        headers=headers,
+        json={"persona_id": str(persona_id), "max_pages": 1},
+    )
+    assert tok_err_resp.status_code == 401
+
+    async with session_factory() as session:
+        conn = await session.scalar(
+            select(SocialConnection).where(
+                SocialConnection.user_id == user_id,
+                SocialConnection.provider == SocialProvider.reddit,
+            )
+        )
+        assert conn is not None
+        assert conn.status == SocialConnectionStatus.expired
+        assert conn.encrypted_access_token is None
+
+
+@pytest.mark.asyncio
+async def test_social_store_updates_corrupt_decrypt_and_route_errors(api_ctx):
+    client = api_ctx["client"]
+    session_factory = api_ctx["session_factory"]
+    headers, user_id, _ = await _register_and_persona(
+        client, session_factory, "edge@example.com"
+    )
+
+    from cryptography.fernet import Fernet
+
+    from app.services.social_store import (
+        SocialConnectionNotFoundError,
+        load_reddit_connection,
+        load_telegram_session,
+        mark_social_connection_status,
+        save_reddit_connection,
+        save_telegram_connection,
+    )
+
+    async with session_factory() as session:
+        # Update existing Telegram & Reddit rows in place.
+        await save_telegram_connection(
+            session=session,
+            encryption_key=api_ctx["fernet_key"],
+            user_id=user_id,
+            session_string="tg-s1",
+            user_info={"id": 12, "username": "u1"},
+        )
+        await save_telegram_connection(
+            session=session,
+            encryption_key=api_ctx["fernet_key"],
+            user_id=user_id,
+            session_string="tg-s2",
+            user_info={"id": 12, "username": "u2"},
+        )
+        loaded_tg, info = await load_telegram_session(
+            session, api_ctx["fernet_key"], user_id
+        )
+        assert loaded_tg == "tg-s2"
+        assert info["username"] == "u2"
+
+        await save_reddit_connection(
+            session=session,
+            encryption_key=api_ctx["fernet_key"],
+            user_id=user_id,
+            tokens={
+                "access_token": "r1",
+                "refresh_token": "rf1",
+                "expires_in": 3600,
+                "scope": "identity",
+            },
+            profile={"id": "rid", "name": "rname"},
+        )
+        await save_reddit_connection(
+            session=session,
+            encryption_key=api_ctx["fernet_key"],
+            user_id=user_id,
+            tokens={"access_token": "r2", "expires_in": 3600, "scope": "identity"},
+            profile={"id": "rid", "name": "rname2"},
+        )
+        loaded_rd = await load_reddit_connection(
+            session, api_ctx["fernet_key"], user_id
+        )
+        assert loaded_rd["access_token"] == "r2"
+        assert loaded_rd["refresh_token"] == "rf1"
+
+        # Wrong encryption key triggers SocialConnectionNotFoundError cleanly.
+        wrong_key = Fernet.generate_key().decode("utf-8")
+        with pytest.raises(SocialConnectionNotFoundError):
+            await load_telegram_session(session, wrong_key, user_id)
+        with pytest.raises(SocialConnectionNotFoundError):
+            await load_reddit_connection(session, wrong_key, user_id)
+
+        # No-op mark status on non-existent user does not error.
+        await mark_social_connection_status(
+            session,
+            uuid.uuid4(),
+            SocialProvider.telegram,
+            SocialConnectionStatus.revoked,
+        )
+
+    # Expired/missing Telegram OTP challenge returns 400 across OTP endpoints.
+    for path, body in (
+        ("/api/v1/integrations/telegram/resend-code", {"challenge_id": "missing"}),
+        ("/api/v1/integrations/telegram/cancel-code", {"challenge_id": "missing"}),
+        (
+            "/api/v1/integrations/telegram/verify-code",
+            {"challenge_id": "missing", "code": "123"},
+        ),
+        (
+            "/api/v1/integrations/telegram/verify-2fa",
+            {"challenge_id": "missing", "password": "pw"},
+        ),
+    ):
+        resp = await client.post(path, headers=headers, json=body)
+        assert resp.status_code == 400
+
+    # Non-existent persona returns 404 across ZIP upload and data_warehouse endpoints.
+    missing_persona = str(uuid.uuid4())
+    assert (
+        await client.post(
+            "/api/v1/integrations/zip/upload",
+            headers=headers,
+            data={"persona_id": missing_persona, "owner_name": "Me"},
+            files={"file": ("bad.zip", b"not-a-zip", "application/zip")},
+        )
+    ).status_code == 404
+    assert (
+        await client.get(
+            "/api/v1/integrations/conversations",
+            headers=headers,
+            params={"persona_id": missing_persona},
+        )
+    ).status_code == 404
+    assert (
+        await client.patch(
+            "/api/v1/integrations/conversations/selection",
+            headers=headers,
+            json={
+                "persona_id": missing_persona,
+                "conversation_ids": ["c1"],
+                "is_selected": False,
+            },
+        )
+    ).status_code == 404
+    assert (
+        await client.post(
+            "/api/v1/integrations/rag/index",
+            headers=headers,
+            json={"persona_id": missing_persona},
+        )
+    ).status_code == 404

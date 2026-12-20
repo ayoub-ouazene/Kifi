@@ -100,6 +100,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/integrations", tags=["integrations"])
 
 _CHALLENGE_TTL_SECONDS = 600
+MAX_ZIP_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB raw ZIP upload cap
+_ZIP_READ_CHUNK_BYTES = 64 * 1024  # 64 KB streaming read chunks
 
 
 def _tg_challenge_key(user_id: uuid.UUID, challenge_id: str) -> str:
@@ -588,6 +590,7 @@ async def reddit_ingest(
             raise _map_integration_exception(exc) from exc
         except (
             RedditRateLimitError,
+            RedditAPIError,
             IntegrationConfigError,
             EncryptionError,
         ) as exc:
@@ -612,6 +615,26 @@ async def reddit_ingest(
     )
 
 
+async def _read_upload_with_limit(
+    file: UploadFile,
+    max_bytes: int,
+) -> bytes:
+    """Stream an ``UploadFile`` in chunks, aborting before exceeding *max_bytes*."""
+    chunks: list[bytes] = []
+    total_read = 0
+    while True:
+        chunk = await file.read(_ZIP_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > max_bytes:
+            raise ArchiveTooLargeError(
+                f"Uploaded ZIP archive exceeds maximum allowed size of {max_bytes} bytes."
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post("/zip/upload", response_model=ZipUploadResponse)
 async def upload_zip_archive(
     persona_id: Annotated[uuid.UUID, Form()],
@@ -621,8 +644,8 @@ async def upload_zip_archive(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> ZipUploadResponse:
     """Extract a social ZIP archive, run ``clean_messages()``, and store in ``data_warehouse``."""
-    raw_bytes = await file.read()
     try:
+        raw_bytes = await _read_upload_with_limit(file, MAX_ZIP_UPLOAD_BYTES)
         result = await ingest_zip_archive(
             session,
             zip_bytes=raw_bytes,
