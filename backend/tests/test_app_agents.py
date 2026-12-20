@@ -72,7 +72,7 @@ async def test_generate_reply_single_message_with_api_key_and_message_parts(api_
     client = api_ctx["client"]
     app = api_ctx["app"]
     _, user_id = await _register_user(client, "dev1@example.com")
-    raw_api_key = "kifi_live_secret_key_123"
+    raw_api_key = "test-api-key"
     persona = await _create_persona(
         api_ctx["session_factory"], user_id=user_id, api_key=raw_api_key
     )

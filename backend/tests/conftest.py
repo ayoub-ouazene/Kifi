@@ -40,7 +40,7 @@ async def test_env(monkeypatch):
     monkeypatch.setenv("META_APP_SECRET", "meta-app-secret")
     monkeypatch.setenv("META_REDIRECT_URI", "http://localhost:8000/auth/meta/callback")
     monkeypatch.setenv("TELEGRAM_API_ID", "123456")
-    monkeypatch.setenv("TELEGRAM_API_HASH", "0123456789abcdef")
+    monkeypatch.setenv("TELEGRAM_API_HASH", "test-telegram-hash")
     monkeypatch.setenv("REDDIT_CLIENT_ID", "reddit-client-id")
     monkeypatch.setenv("REDDIT_CLIENT_SECRET", "reddit-client-secret")
     monkeypatch.setenv(
