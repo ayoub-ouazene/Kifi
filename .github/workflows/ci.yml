@@ -6,6 +6,10 @@ on:
   push:
     branches: [ main, dev ]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   quality-and-tests:
     runs-on: ubuntu-latest
@@ -14,27 +18,91 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.11"
-          cache: "pip"
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.11
 
       - name: Install Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install ruff pytest pytest-cov pydocstyle
+        working-directory: backend
+        run: uv sync --frozen --python 3.11
 
-      # 1. Enforce Style, OOP standards & Docstrings
-      - name: Lint and Check Docstrings (Ruff / pydocstyle)
+      # 1. Enforce style, formatting, and docstrings for the backend packages
+      - name: Lint, Format, and Check Docstrings (Ruff / pydocstyle)
+        working-directory: backend
         run: |
-          # Checks formatting, unused imports, bad syntax, and PEP conventions
-          ruff check .
-          # Enforces docstring conventions (PEP 257) on all classes and functions
-          pydocstyle --convention=google .
+          uv run ruff check app auth integrations rag_bridge scripts tests
+          uv run ruff format --check app auth integrations rag_bridge scripts tests
+          uv run pydocstyle --convention=google app auth integrations rag_bridge scripts
 
-      # 2. Run Automated Unit Tests & Enforce Coverage
+      # 2. Verify the FastAPI skeleton imports cleanly
+      - name: Verify Backend Import
+        working-directory: backend
+        run: uv run python -c "from app.main import app; print(app.title)"
+
+      # 3. Run automated unit tests and enforce coverage
       - name: Run Pytest with Coverage
+        working-directory: backend
+        run: uv run pytest --cov=app --cov=auth --cov=integrations --cov=rag_bridge --cov-fail-under=80 tests/
+
+  knowledge-pipeline:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Install Dependencies
+        working-directory: knowledge_pipeline
+        run: uv sync --frozen --python 3.13
+
+      - name: Run Knowledge Pipeline Tests
+        working-directory: knowledge_pipeline
+        run: uv run --frozen --with pytest pytest src/kifi_knwolegde_pipeline/testing/test_clean.py
+
+  security-audit:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Secret Scan (Gitleaks)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
         run: |
-          # Runs all tests and fails if code coverage is below 80%
-          pytest --cov=. --cov-fail-under=80 tests/
+          set -euo pipefail
+          asset="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          checksums="gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          curl -sSLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${asset}"
+          curl -sSLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${checksums}"
+          grep " ${asset}$" "${checksums}" | sha256sum -c -
+          tar -xzf "${asset}" gitleaks
+          rm -f "${asset}" "${checksums}"
+          ./gitleaks dir --redact --no-banner .
+          rm -f gitleaks
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.11
+
+      - name: Dependency Vulnerability Audit (pip-audit)
+        working-directory: backend
+        run: |
+          uv export --frozen --no-hashes --no-dev --no-emit-project > /tmp/backend-requirements.txt
+          uvx pip-audit -r /tmp/backend-requirements.txt --no-deps --disable-pip --progress-spinner off
