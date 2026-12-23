@@ -222,5 +222,6 @@ When your RAG server emits an `escalate` event, the backend creates an escalatio
 
 ### Auto-Reply Pause Behavior (Before Calling `/ws/inference`)
 
-- If the owner clicks **`🛑 Take Over`** on an alert — or taps **`⏸️ Stop Auto-Reply`** in the post-action confirmation sent after **`Approve`** / **`Edit Reply`** — the contact's auto-reply status is persisted as `paused_manual`.
-- Kifi checks the contact's auto-reply status **before** calling `RAGWebSocketBridge.stream_inference()`, so paused contacts will not trigger further RAG inference calls until re-enabled from the Kifi dashboard.
+- **Upstream gating (nothing to build in RAG):** Global (`global_paused`), per-platform (`platform_auto_reply_settings`), and per-contact-on-platform (`(workspace_id, platform, contact_id)`) pause/resume controls are enforced **upstream** by the backend via `AutoReplyControlStore.can_auto_reply()` **before** `RAGWebSocketBridge.stream_inference()` is called.
+- You do **not** need to store or check pause/resume state inside the RAG service.
+- If the owner clicks **`🛑 Take Over`**, taps **`⏸️ Stop Auto-Reply`**, or runs `/pause_all`, `/pause <platform>`, or pauses a contact in `/contacts`, incoming DMs for that scope will simply stop invoking `/ws/inference` until resumed.

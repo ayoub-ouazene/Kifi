@@ -309,10 +309,44 @@ escalation_bot = TelegramEscalationBot(
     on_link_account=handle_link_account,
     on_escalation_action=handle_escalation_action,
     on_auto_reply_decision=handle_auto_reply_decision,
-    state_store=postgres_or_redis_escalation_store,  # Replace InMemoryEscalationStateStore in prod
+    state_store=postgres_or_redis_escalation_store,   # Replace InMemoryEscalationStateStore in prod
+    control_store=postgres_auto_reply_control_store,  # Replace InMemoryAutoReplyControlStore in prod
 )
+```
 
+### Platform-Scoped Auto-Reply Control Commands (`AutoReplyControlStore`)
 
+The bot supports non-destructive 3-level auto-reply controls scoped strictly by `(workspace_id, platform, contact_id)`:
+
+- **Commands registered via `set_my_commands`:** `/status`, `/platforms`, `/contacts [platform]`, `/paused`, `/pause_all`, `/resume_all`, `/pause <platform>`, `/resume <platform>`, `/cancel`.
+- **Protocol to implement (`backend/telegram_bot/auto_reply.py`):**
+  - `resolve_workspace_by_chat_id(telegram_chat_id: int) -> str | None`
+  - `get_overview(workspace_id: str) -> AutoReplyOverview`
+  - `set_global_paused(workspace_id: str, paused: bool) -> None`
+  - `set_platform_paused(workspace_id: str, platform: str, paused: bool) -> None`
+  - `set_contact_status(key: ContactKey, status: Literal["active", "paused_manual"]) -> ContactRecord`
+  - `can_auto_reply(key: ContactKey, now: datetime | None = None) -> EffectiveReplyDecision`
+- **Mandatory pre-check before calling `RAGWebSocketBridge` on live incoming DMs:**
+
+```python
+from telegram_bot import ContactKey
+
+decision = await control_store.can_auto_reply(
+    ContactKey(
+        workspace_id=str(owner.id),
+        platform=platform,        # e.g. "instagram", "telegram", "messenger", "reddit", "whatsapp"
+        contact_id=contact_id,    # platform-specific ID (never match by display_name!)
+    )
+)
+if not decision.allowed:
+    # Reason is one of: global_paused, platform_paused, contact_paused_manual, contact_paused_until
+    return
+```
+
+- **Shared source of truth:** When `control_store` is injected, `Take Over`, `Stop Auto-Reply`, and `Continue Auto-Reply` automatically call `control_store.set_contact_status(...)` (`paused_manual` / `active`), so avoid duplicating that contact-status write inside `on_escalation_action` / `on_auto_reply_decision`.
+- **64-byte `callback_data` & ownership safety:** Control buttons use opaque bounded LRU refs (`ctrl:ct:<ref>:<page>`, `ctrl:pt:<ref>:<0|1>`, etc.) scoped to `workspace_id`, so long Meta PSIDs never overflow 64 bytes and User A cannot toggle User B's contacts.
+
+```python
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.escalation_bot = escalation_bot
