@@ -112,3 +112,64 @@ CREATE INDEX ix_social_connections_user_provider
    - When a user disconnects an integration (or `TelegramAuthError` indicates revocation in **Telegram → Settings → Devices**), set `status = 'revoked'` / `'expired'` and clear encrypted credentials.
 2. **Account Purge (`ON DELETE CASCADE`):**
    - Deleting a row in `users` must cascade-delete `personas` -> `accounts` -> `data_warehouse` plus `social_connections` in one transaction alongside vector DB deletion.
+
+---
+
+## 4. Bidirectional Telegram Escalation Bot Schema (`backend/telegram_bot/`)
+
+To back `TelegramEscalationBot`'s injectable `EscalationStateStore` across restarts and multiple workers (and enforce strict one-time idempotency in SQL transactions), add the following entities/columns:
+
+### A. User / Workspace Telegram Link Columns
+
+On `users` (or workspace notification settings):
+- `telegram_chat_id`: `BIGINT NULL UNIQUE` (indexed) — linked recipient chat ID authorized to tap buttons and send edits.
+- `telegram_username`: `VARCHAR(255) NULL` — optional `@username` without leading `@`.
+
+### B. Short-Lived Linking Tokens (`telegram_link_tokens` or Redis)
+
+- **Recommended (Redis):** `tg:bot:link:<token> -> {"user_id": "..."}` with TTL `600s` (deleted atomically on first `/start <token>`).
+- **Alternative (PostgreSQL `telegram_link_tokens`):** `token` (PK or unique hash), `user_id` (FK -> `users.id ON DELETE CASCADE`), `expires_at TIMESTAMPTZ`, `used_at TIMESTAMPTZ NULL`.
+
+### C. Persistent Escalations & Idempotency Table (`escalations`)
+
+Matches `EscalationRecord` in `backend/telegram_bot/state.py`:
+
+```sql
+CREATE TABLE escalations (
+    id                    UUID PRIMARY KEY,                 -- <= 57 UTF-8 bytes; sent as escalation_id
+    workspace_id          UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    persona_id            UUID REFERENCES personas(id) ON DELETE SET NULL,
+    owner_chat_id         BIGINT NOT NULL,                  -- ownership guard on taps & Edit FSM
+    platform              VARCHAR(32) NOT NULL,             -- 'telegram' | 'messenger' | 'reddit'
+    contact_id            VARCHAR(255) NOT NULL,
+    contact_name          VARCHAR(255) NOT NULL,
+    reason                TEXT NOT NULL,
+    confidence            DOUBLE PRECISION NOT NULL CHECK (confidence >= 0 AND confidence <= 1),
+    suggested_draft       TEXT,
+    alert_chat_id         BIGINT,
+    alert_message_id      BIGINT,
+    alert_html_text       TEXT,
+    status                VARCHAR(16) NOT NULL DEFAULT 'pending'
+                            CHECK (status IN ('pending', 'editing', 'resolved')),
+    resolved_action       VARCHAR(16)
+                            CHECK (resolved_action IN ('approve', 'edit', 'take_over')),
+    custom_reply_text     TEXT,
+    auto_reply_message_id BIGINT,
+    auto_reply_decided    BOOLEAN NOT NULL DEFAULT FALSE,
+    auto_reply_keep       BOOLEAN,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    resolved_at           TIMESTAMPTZ
+);
+```
+
+- **Transactional idempotency guard:** Resolve escalations using a conditional update (`UPDATE escalations SET status = 'resolved', resolved_action = :action, resolved_at = now() WHERE id = :id AND status != 'resolved'`). Reject duplicate taps/edits when `rowcount == 0` so replays or cross-worker races can never double-send a reply.
+- **One-time auto-reply decision guard:** Update with `WHERE id = :id AND auto_reply_decided = FALSE`.
+
+### D. Per-Contact Auto-Reply Status (`contact_whitelist` / contact settings)
+
+Add persistent per-contact auto-reply state so **Take Over** and **Stop Auto-Reply** survive restarts and block automated replies before invoking `RAGWebSocketBridge`:
+
+- `auto_reply_status`: `'active' | 'paused_manual' | 'paused_until'` (default `'active'` for whitelisted auto-reply contacts)
+- `paused_until`: `TIMESTAMPTZ NULL` (used when `auto_reply_status = 'paused_until'`)
+- Set to `'paused_manual'` on `Take Over` or when `AutoReplyDecision.keep_auto_reply` is `False`; keep `'active'` when `True`. Users can re-enable paused contacts from the Kifi dashboard.
+- Cascade delete on `users` / `personas` purge.
