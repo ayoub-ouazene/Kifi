@@ -165,11 +165,41 @@ CREATE TABLE escalations (
 - **Transactional idempotency guard:** Resolve escalations using a conditional update (`UPDATE escalations SET status = 'resolved', resolved_action = :action, resolved_at = now() WHERE id = :id AND status != 'resolved'`). Reject duplicate taps/edits when `rowcount == 0` so replays or cross-worker races can never double-send a reply.
 - **One-time auto-reply decision guard:** Update with `WHERE id = :id AND auto_reply_decided = FALSE`.
 
-### D. Per-Contact Auto-Reply Status (`contact_whitelist` / contact settings)
+### D. Non-Destructive 3-Level Auto-Reply Control Schema
 
-Add persistent per-contact auto-reply state so **Take Over** and **Stop Auto-Reply** survive restarts and block automated replies before invoking `RAGWebSocketBridge`:
+Matches `AutoReplyControlStore` and `resolve_effective_status()` in `backend/telegram_bot/auto_reply.py`. A contact named `"Ahmed"` on Instagram must stay completely independent from `"Ahmed"` on Telegram, and pausing/resuming global or platform scopes must **never** overwrite individual contact rows underneath.
 
-- `auto_reply_status`: `'active' | 'paused_manual' | 'paused_until'` (default `'active'` for whitelisted auto-reply contacts)
-- `paused_until`: `TIMESTAMPTZ NULL` (used when `auto_reply_status = 'paused_until'`)
-- Set to `'paused_manual'` on `Take Over` or when `AutoReplyDecision.keep_auto_reply` is `False`; keep `'active'` when `True`. Users can re-enable paused contacts from the Kifi dashboard.
-- Cascade delete on `users` / `personas` purge.
+1. **Global workspace flag** (on `users` or `workspace_settings`):
+   - `global_auto_reply_paused BOOLEAN NOT NULL DEFAULT FALSE`
+2. **Per-platform flags (`platform_auto_reply_settings`):**
+
+```sql
+CREATE TABLE platform_auto_reply_settings (
+    workspace_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    platform      VARCHAR(32) NOT NULL,   -- 'telegram' | 'instagram' | 'messenger' | 'reddit' | 'whatsapp'
+    is_paused     BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, platform)
+);
+```
+
+3. **Per-contact flags (`contact_auto_reply_settings`):**
+
+```sql
+CREATE TABLE contact_auto_reply_settings (
+    workspace_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    platform      VARCHAR(32) NOT NULL,
+    contact_id    VARCHAR(255) NOT NULL,
+    display_name  VARCHAR(255) NOT NULL,
+    handle        VARCHAR(255),
+    status        VARCHAR(24) NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active', 'paused_manual', 'paused_until')),
+    paused_until  TIMESTAMPTZ,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, platform, contact_id)
+);
+```
+
+- **Strict precedence (evaluated read-only via `resolve_effective_status`):** `global_paused` → `platform_paused[platform]` → contact `status` (`paused_manual` or future `paused_until`; expired `paused_until` evaluates as `active`).
+- **Cascade delete:** All three scopes cascade cleanly when a row in `users` is purged.
+- Set contact `status = 'paused_manual'` on `Take Over` or `Stop Auto-Reply`, and `'active'` on `Continue Auto-Reply` or `/paused` resume (clearing `paused_until = NULL`).

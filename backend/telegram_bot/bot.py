@@ -15,13 +15,33 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
+    BotCommand,
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
 )
 
+from .auto_reply import (
+    AutoReplyControlStore,
+    ContactKey,
+    ControlCallbackRefs,
+    format_platform_label,
+    is_contact_currently_paused,
+    normalize_platform,
+    resolve_effective_status,
+)
 from .config import settings
+from .controls import (
+    CONTROL_CALLBACK_PREFIX,
+    group_contacts_by_platform,
+    render_contacts_list_view,
+    render_contacts_platform_picker_view,
+    render_paused_view,
+    render_platform_detail_view,
+    render_platforms_view,
+    render_status_view,
+)
 from .exceptions import (
     InvalidLinkTokenError,
     TelegramBotConfigError,
@@ -375,6 +395,7 @@ class TelegramEscalationBot:
         on_escalation_action: OnEscalationActionCallback | None = None,
         on_auto_reply_decision: OnAutoReplyDecisionCallback | None = None,
         state_store: EscalationStateStore | None = None,
+        control_store: AutoReplyControlStore | None = None,
         bot: Bot | None = None,
         dispatcher: Dispatcher | None = None,
     ) -> None:
@@ -389,6 +410,8 @@ class TelegramEscalationBot:
         self._state_store: EscalationStateStore = (
             state_store if state_store is not None else InMemoryEscalationStateStore()
         )
+        self._control_store = control_store
+        self._callback_refs = ControlCallbackRefs()
         self._locks: dict[str, asyncio.Lock] = {}
         self._bot = bot
         self._dispatcher = dispatcher or Dispatcher(storage=MemoryStorage())
@@ -405,6 +428,16 @@ class TelegramEscalationBot:
     def state_store(self) -> EscalationStateStore:
         """Return the configured :class:`EscalationStateStore`."""
         return self._state_store
+
+    @property
+    def control_store(self) -> AutoReplyControlStore | None:
+        """Return the configured :class:`AutoReplyControlStore`, if any."""
+        return self._control_store
+
+    @property
+    def callback_refs(self) -> ControlCallbackRefs:
+        """Return the bounded short-ID registry used for control inline buttons."""
+        return self._callback_refs
 
     def _get_lock(self, escalation_id: str) -> asyncio.Lock:
         """Return a per-escalation ``asyncio.Lock`` serializing concurrent taps."""
@@ -428,9 +461,21 @@ class TelegramEscalationBot:
         return self._bot
 
     def _register_handlers(self) -> None:
-        """Register command, inline-button callback, and FSM handlers on the router."""
+        """Register command, inline-button callback, and FSM handlers on the router.
+
+        Control slash commands are registered *before* ``EditReplyStates`` so an
+        active edit prompt never intercepts ``/status``, ``/contacts``, etc.
+        """
         self._router.message.register(self._handle_start, CommandStart())
         self._router.message.register(self._handle_cancel, Command("cancel"))
+        self._router.message.register(self._handle_status, Command("status"))
+        self._router.message.register(self._handle_pause_all, Command("pause_all"))
+        self._router.message.register(self._handle_resume_all, Command("resume_all"))
+        self._router.message.register(self._handle_platforms, Command("platforms"))
+        self._router.message.register(self._handle_pause_platform, Command("pause"))
+        self._router.message.register(self._handle_resume_platform, Command("resume"))
+        self._router.message.register(self._handle_contacts, Command("contacts"))
+        self._router.message.register(self._handle_paused, Command("paused"))
         self._router.callback_query.register(
             self._handle_escalation_callback,
             F.data.startswith(CALLBACK_PREFIX),
@@ -438,6 +483,10 @@ class TelegramEscalationBot:
         self._router.callback_query.register(
             self._handle_auto_reply_callback,
             F.data.startswith(AUTO_REPLY_CALLBACK_PREFIX),
+        )
+        self._router.callback_query.register(
+            self._handle_control_callback,
+            F.data.startswith(CONTROL_CALLBACK_PREFIX),
         )
         self._router.message.register(
             self._handle_edit_reply_text,
@@ -726,6 +775,21 @@ class TelegramEscalationBot:
             record.status = "resolved"
             record.resolved_action = action
             await self._state_store.update(record)
+            if action == "take_over" and self._control_store is not None:
+                await self._control_store.set_contact_status(
+                    ContactKey(
+                        workspace_id=record.workspace_id,
+                        platform=record.platform,
+                        contact_id=record.contact_id,
+                    ),
+                    "paused_manual",
+                )
+                logger.info(
+                    "Take Over paused contact (%s, %s, %s)",
+                    record.workspace_id,
+                    record.platform,
+                    record.contact_id,
+                )
 
             await self._safe_answer_callback(
                 callback,
@@ -942,6 +1006,23 @@ class TelegramEscalationBot:
             record.auto_reply_decided = True
             record.auto_reply_keep = keep_auto_reply
             await self._state_store.update(record)
+            if self._control_store is not None:
+                next_contact_status = "active" if keep_auto_reply else "paused_manual"
+                await self._control_store.set_contact_status(
+                    ContactKey(
+                        workspace_id=record.workspace_id,
+                        platform=record.platform,
+                        contact_id=record.contact_id,
+                    ),
+                    next_contact_status,
+                )
+                logger.info(
+                    "Post-action auto-reply set (%s, %s, %s) -> %s",
+                    record.workspace_id,
+                    record.platform,
+                    record.contact_id,
+                    next_contact_status,
+                )
 
             await self._safe_answer_callback(
                 callback,
@@ -1025,9 +1106,522 @@ class TelegramEscalationBot:
         await self._state_store.save(record)
         return sent.message_id
 
-    async def start_polling(self) -> None:
-        """Start long-polling Telegram for inbound commands and button callbacks."""
+    async def _require_workspace_for_message(self, message: Message) -> str | None:
+        """Authorize a control command sender via ``control_store``."""
+        if self._control_store is None:
+            await message.answer(
+                "⚠️ Auto-reply controls are not configured on this bot instance."
+            )
+            return None
+        workspace_id = await self._control_store.resolve_workspace_by_chat_id(
+            message.chat.id
+        )
+        if not workspace_id:
+            await message.answer(
+                "🔒 Your Telegram account is not linked to a Kifi workspace yet.\n"
+                "Connect Telegram from your Kifi dashboard first."
+            )
+            return None
+        return workspace_id
+
+    async def _require_workspace_for_callback(
+        self, callback: CallbackQuery
+    ) -> str | None:
+        """Authorize a control inline-button tap via ``control_store``."""
+        if self._control_store is None:
+            await self._safe_answer_callback(
+                callback,
+                "Auto-reply controls are not configured.",
+                show_alert=True,
+            )
+            return None
+        chat_id = (
+            callback.message.chat.id
+            if callback.message is not None
+            else callback.from_user.id
+        )
+        workspace_id = await self._control_store.resolve_workspace_by_chat_id(chat_id)
+        if not workspace_id:
+            await self._safe_answer_callback(
+                callback,
+                "Link your Telegram account in Kifi first.",
+                show_alert=True,
+            )
+            return None
+        return workspace_id
+
+    async def _handle_status(self, message: Message) -> None:
+        """Show global, per-platform, and paused-contact auto-reply overview."""
+        workspace_id = await self._require_workspace_for_message(message)
+        if workspace_id is None or self._control_store is None:
+            return
+        overview = await self._control_store.get_overview(workspace_id)
+        text, keyboard = render_status_view(overview, self._callback_refs)
+        await message.answer(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+
+    async def _handle_pause_all(self, message: Message) -> None:
+        """Pause auto-replies globally without altering platform/contact rows."""
+        workspace_id = await self._require_workspace_for_message(message)
+        if workspace_id is None or self._control_store is None:
+            return
+        await self._control_store.set_global_paused(workspace_id, True)
+        logger.info("Command /pause_all workspace=%s -> paused=True", workspace_id)
+        overview = await self._control_store.get_overview(workspace_id)
+        text, keyboard = render_status_view(overview, self._callback_refs)
+        await message.answer(
+            "⏸️ <b>All auto-replies paused globally.</b>\n"
+            "<i>Your individual platform and contact settings are preserved underneath.</i>\n\n"
+            f"{text}",
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+
+    async def _handle_resume_all(self, message: Message) -> None:
+        """Resume global auto-replies while preserving platform/contact pauses."""
+        workspace_id = await self._require_workspace_for_message(message)
+        if workspace_id is None or self._control_store is None:
+            return
+        await self._control_store.set_global_paused(workspace_id, False)
+        logger.info("Command /resume_all workspace=%s -> paused=False", workspace_id)
+        overview = await self._control_store.get_overview(workspace_id)
+        text, keyboard = render_status_view(overview, self._callback_refs)
+        await message.answer(
+            "▶️ <b>Global auto-reply resumed.</b>\n"
+            "<i>Note: any individually paused platforms or contacts remain paused until resumed.</i>\n\n"
+            f"{text}",
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+
+    async def _handle_platforms(self, message: Message) -> None:
+        """Show connected platforms and their current ON/OFF states."""
+        workspace_id = await self._require_workspace_for_message(message)
+        if workspace_id is None or self._control_store is None:
+            return
+        overview = await self._control_store.get_overview(workspace_id)
+        text, keyboard = render_platforms_view(overview, self._callback_refs)
+        await message.answer(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+
+    async def _handle_platform_command(
+        self,
+        message: Message,
+        command: CommandObject,
+        *,
+        paused: bool,
+    ) -> None:
+        """Handle ``/pause <platform>`` and ``/resume <platform>`` shortcuts."""
+        workspace_id = await self._require_workspace_for_message(message)
+        if workspace_id is None or self._control_store is None:
+            return
+        overview = await self._control_store.get_overview(workspace_id)
+        valid_platforms = sorted(group_contacts_by_platform(overview).keys())
+        raw_arg = (command.args or "").strip()
+        cmd_name = "pause" if paused else "resume"
+        if not raw_arg:
+            options = ", ".join(valid_platforms) if valid_platforms else "none"
+            await message.answer(
+                f"Usage: <code>/{cmd_name} &lt;platform&gt;</code>\n"
+                f"Available platforms: <code>{html.escape(options)}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
+        norm = normalize_platform(raw_arg)
+        if norm not in valid_platforms:
+            options = ", ".join(valid_platforms) if valid_platforms else "none"
+            await message.answer(
+                f"❌ Unknown platform <code>{html.escape(raw_arg)}</code>.\n"
+                f"Available platforms: <code>{html.escape(options)}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
+        await self._control_store.set_platform_paused(workspace_id, norm, paused)
+        logger.info(
+            "Command /%s workspace=%s platform=%s -> paused=%s",
+            cmd_name,
+            workspace_id,
+            norm,
+            paused,
+        )
+        updated = await self._control_store.get_overview(workspace_id)
+        text, keyboard = render_platform_detail_view(updated, norm, self._callback_refs)
+        verb = "paused" if paused else "resumed"
+        await message.answer(
+            f"{'⏸️' if paused else '▶️'} <b>{html.escape(format_platform_label(norm))} {verb}.</b>\n\n{text}",
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+
+    async def _handle_pause_platform(
+        self, message: Message, command: CommandObject
+    ) -> None:
+        """Pause auto-replies for a single platform via ``/pause <platform>``."""
+        await self._handle_platform_command(message, command, paused=True)
+
+    async def _handle_resume_platform(
+        self, message: Message, command: CommandObject
+    ) -> None:
+        """Resume auto-replies for a single platform via ``/resume <platform>``."""
+        await self._handle_platform_command(message, command, paused=False)
+
+    async def _handle_contacts(self, message: Message, command: CommandObject) -> None:
+        """Show platform picker or paginated contacts list for ``/contacts [platform]``."""
+        workspace_id = await self._require_workspace_for_message(message)
+        if workspace_id is None or self._control_store is None:
+            return
+        overview = await self._control_store.get_overview(workspace_id)
+        raw_arg = (command.args or "").strip()
+        if not raw_arg:
+            text, keyboard = render_contacts_platform_picker_view(
+                overview, self._callback_refs
+            )
+            await message.answer(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+            return
+
+        valid_platforms = sorted(group_contacts_by_platform(overview).keys())
+        norm = normalize_platform(raw_arg)
+        if norm not in valid_platforms:
+            options = ", ".join(valid_platforms) if valid_platforms else "none"
+            await message.answer(
+                f"❌ Unknown platform <code>{html.escape(raw_arg)}</code>.\n"
+                f"Available platforms: <code>{html.escape(options)}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        text, keyboard = render_contacts_list_view(
+            overview, norm, 0, self._callback_refs
+        )
+        await message.answer(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+
+    async def _handle_paused(self, message: Message) -> None:
+        """List all individually paused contacts grouped by platform."""
+        workspace_id = await self._require_workspace_for_message(message)
+        if workspace_id is None or self._control_store is None:
+            return
+        overview = await self._control_store.get_overview(workspace_id)
+        text, keyboard = render_paused_view(overview, self._callback_refs)
+        await message.answer(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+
+    async def _render_control_update(
+        self,
+        callback: CallbackQuery,
+        text: str,
+        keyboard: InlineKeyboardMarkup,
+        toast: str,
+    ) -> None:
+        """Answer callback promptly and edit the control menu in place."""
+        await self._safe_answer_callback(callback, toast)
+        if callback.message is None or not isinstance(callback.message, Message):
+            return
+        try:
+            await self._safe_edit_message(
+                chat_id=callback.message.chat.id,
+                message_id=callback.message.message_id,
+                text=text,
+                reply_markup=keyboard,
+                fallback_message=callback.message,
+            )
+        except TelegramDeliveryError as exc:
+            logger.warning("Could not update control menu message: %s", exc)
+
+    async def _handle_control_callback(self, callback: CallbackQuery) -> None:
+        """Handle all ``ctrl:`` inline-menu actions with strict workspace isolation."""
+        workspace_id = await self._require_workspace_for_callback(callback)
+        if workspace_id is None or self._control_store is None:
+            return
+
+        data = callback.data or ""
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+
+        if action == "no":
+            await self._safe_answer_callback(callback, "")
+            return
+
+        if action == "st":
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_status_view(overview, self._callback_refs)
+            await self._render_control_update(callback, text, kb, "Status refreshed.")
+            return
+
+        if action == "gl" and len(parts) == 3 and parts[2] in {"0", "1"}:
+            pause = parts[2] == "1"
+            await self._control_store.set_global_paused(workspace_id, pause)
+            logger.info(
+                "Button ctrl:gl workspace=%s -> global_paused=%s",
+                workspace_id,
+                pause,
+            )
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_status_view(overview, self._callback_refs)
+            toast = (
+                "All auto-replies paused."
+                if pause
+                else "Global resumed (paused platforms/contacts stay paused)."
+            )
+            await self._render_control_update(callback, text, kb, toast)
+            return
+
+        if action == "pls":
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_platforms_view(overview, self._callback_refs)
+            await self._render_control_update(callback, text, kb, "Platforms")
+            return
+
+        if action == "pl" and len(parts) == 3:
+            resolved = self._callback_refs.resolve_platform_ref(parts[2])
+            if resolved is None:
+                await self._safe_answer_callback(
+                    callback,
+                    "Menu expired — run /platforms again.",
+                    show_alert=True,
+                )
+                return
+            ref_ws, platform = resolved
+            if ref_ws != workspace_id:
+                await self._safe_answer_callback(
+                    callback,
+                    "You are not authorized to manage this workspace.",
+                    show_alert=True,
+                )
+                return
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_platform_detail_view(
+                overview, platform, self._callback_refs
+            )
+            await self._render_control_update(
+                callback, text, kb, format_platform_label(platform)
+            )
+            return
+
+        if action == "pt" and len(parts) == 4 and parts[3] in {"0", "1"}:
+            resolved = self._callback_refs.resolve_platform_ref(parts[2])
+            if resolved is None:
+                await self._safe_answer_callback(
+                    callback,
+                    "Menu expired — run /platforms again.",
+                    show_alert=True,
+                )
+                return
+            ref_ws, platform = resolved
+            if ref_ws != workspace_id:
+                await self._safe_answer_callback(
+                    callback,
+                    "You are not authorized to manage this workspace.",
+                    show_alert=True,
+                )
+                return
+            pause = parts[3] == "1"
+            await self._control_store.set_platform_paused(workspace_id, platform, pause)
+            logger.info(
+                "Button ctrl:pt workspace=%s platform=%s -> paused=%s",
+                workspace_id,
+                platform,
+                pause,
+            )
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_platform_detail_view(
+                overview, platform, self._callback_refs
+            )
+            verb = "paused" if pause else "resumed"
+            toast = f"{format_platform_label(platform)} {verb}."
+            if not pause and overview.global_paused:
+                toast += " (Global pause still ON)"
+            await self._render_control_update(callback, text, kb, toast)
+            return
+
+        if action == "cp":
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_contacts_platform_picker_view(
+                overview, self._callback_refs
+            )
+            await self._render_control_update(callback, text, kb, "Select a platform.")
+            return
+
+        if action == "cl" and len(parts) == 4:
+            resolved = self._callback_refs.resolve_platform_ref(parts[2])
+            if resolved is None:
+                await self._safe_answer_callback(
+                    callback,
+                    "Menu expired — run /contacts again.",
+                    show_alert=True,
+                )
+                return
+            ref_ws, platform = resolved
+            if ref_ws != workspace_id:
+                await self._safe_answer_callback(
+                    callback,
+                    "You are not authorized to manage this workspace.",
+                    show_alert=True,
+                )
+                return
+            try:
+                page = int(parts[3])
+            except ValueError:
+                page = 0
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_contacts_list_view(
+                overview, platform, page, self._callback_refs
+            )
+            await self._render_control_update(
+                callback, text, kb, format_platform_label(platform)
+            )
+            return
+
+        if action == "ct" and len(parts) == 4:
+            contact_key = self._callback_refs.resolve_contact_ref(parts[2])
+            if contact_key is None:
+                await self._safe_answer_callback(
+                    callback,
+                    "Menu expired — run /contacts again.",
+                    show_alert=True,
+                )
+                return
+            if contact_key.workspace_id != workspace_id:
+                await self._safe_answer_callback(
+                    callback,
+                    "You are not authorized to manage this contact.",
+                    show_alert=True,
+                )
+                return
+            try:
+                page = int(parts[3])
+            except ValueError:
+                page = 0
+
+            before = await self._control_store.get_overview(workspace_id)
+            existing = next(
+                (
+                    c
+                    for c in before.contacts
+                    if c.key.as_tuple() == contact_key.as_tuple()
+                ),
+                None,
+            )
+            next_status = (
+                "active"
+                if (existing is not None and is_contact_currently_paused(existing))
+                else "paused_manual"
+            )
+            updated_contact = await self._control_store.set_contact_status(
+                contact_key, next_status
+            )
+            logger.info(
+                "Button ctrl:ct (%s, %s, %s) -> %s",
+                contact_key.workspace_id,
+                contact_key.platform,
+                contact_key.contact_id,
+                next_status,
+            )
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_contacts_list_view(
+                overview, contact_key.platform, page, self._callback_refs
+            )
+            plat_label = format_platform_label(contact_key.platform)
+            if next_status == "paused_manual":
+                toast = f"{updated_contact.display_name} ({plat_label}) paused."
+            else:
+                decision = resolve_effective_status(
+                    global_paused=overview.global_paused,
+                    platform_paused=overview.platform_paused,
+                    platform=contact_key.platform,
+                    contact=updated_contact,
+                )
+                if decision.reason == "global_paused":
+                    toast = (
+                        f"{updated_contact.display_name} ({plat_label}) active, "
+                        "but blocked by global pause."
+                    )
+                elif decision.reason == "platform_paused":
+                    toast = (
+                        f"{updated_contact.display_name} ({plat_label}) active, "
+                        f"but {plat_label} is paused."
+                    )
+                else:
+                    toast = f"{updated_contact.display_name} ({plat_label}) active."
+            await self._render_control_update(callback, text, kb, toast)
+            return
+
+        if action == "pd":
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_paused_view(overview, self._callback_refs)
+            await self._render_control_update(callback, text, kb, "Paused contacts")
+            return
+
+        if action == "pr" and len(parts) == 3:
+            contact_key = self._callback_refs.resolve_contact_ref(parts[2])
+            if contact_key is None:
+                await self._safe_answer_callback(
+                    callback,
+                    "Menu expired — run /paused again.",
+                    show_alert=True,
+                )
+                return
+            if contact_key.workspace_id != workspace_id:
+                await self._safe_answer_callback(
+                    callback,
+                    "You are not authorized to manage this contact.",
+                    show_alert=True,
+                )
+                return
+            updated_contact = await self._control_store.set_contact_status(
+                contact_key, "active"
+            )
+            logger.info(
+                "Button ctrl:pr (%s, %s, %s) -> active",
+                contact_key.workspace_id,
+                contact_key.platform,
+                contact_key.contact_id,
+            )
+            overview = await self._control_store.get_overview(workspace_id)
+            text, kb = render_paused_view(overview, self._callback_refs)
+            plat_label = format_platform_label(contact_key.platform)
+            decision = resolve_effective_status(
+                global_paused=overview.global_paused,
+                platform_paused=overview.platform_paused,
+                platform=contact_key.platform,
+                contact=updated_contact,
+            )
+            toast = f"{updated_contact.display_name} ({plat_label}) resumed."
+            if decision.reason == "global_paused":
+                toast += " (Global pause still ON)"
+            elif decision.reason == "platform_paused":
+                toast += f" ({plat_label} still paused)"
+            await self._render_control_update(callback, text, kb, toast)
+            return
+
+        await self._safe_answer_callback(
+            callback, "Invalid control action.", show_alert=True
+        )
+
+    async def register_bot_commands(self) -> None:
+        """Register Telegram command autocomplete hints via ``set_my_commands``."""
         bot = self._get_or_create_bot()
+        commands = [
+            BotCommand(command="status", description="Show auto-reply status overview"),
+            BotCommand(command="platforms", description="Pause/resume by platform"),
+            BotCommand(command="contacts", description="Manage contacts by platform"),
+            BotCommand(command="paused", description="List all paused contacts"),
+            BotCommand(command="pause_all", description="Pause all auto-replies"),
+            BotCommand(command="resume_all", description="Resume global auto-replies"),
+            BotCommand(
+                command="pause", description="Pause one platform (/pause <name>)"
+            ),
+            BotCommand(
+                command="resume", description="Resume one platform (/resume <name>)"
+            ),
+            BotCommand(command="cancel", description="Cancel reply edit mode"),
+        ]
+        try:
+            await bot.set_my_commands(commands)
+        except TelegramAPIError as exc:
+            logger.warning("Could not register bot commands: %s", exc)
+
+    async def start_polling(self) -> None:
+        """Register bot commands and start long-polling Telegram for updates."""
+        bot = self._get_or_create_bot()
+        await self.register_bot_commands()
         await self._dispatcher.start_polling(bot)
 
     async def stop(self) -> None:
