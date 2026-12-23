@@ -5,14 +5,14 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
 from app.services.security import TokenValidationError, decode_access_token
 from app.services.state_store import StateStore
 from app.services.user_service import get_user_by_id
 from db.models import User
-from db.session import get_session
+from db.session import AsyncSessionLocal, get_session
 from rag_bridge import RAGWebSocketBridge
 
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -22,6 +22,11 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """Yield an async SQLAlchemy session using ``db.session.get_session``."""
     async for session in get_session():
         yield session
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """Return the async session factory for background tasks."""
+    return AsyncSessionLocal
 
 
 def get_app_settings() -> Settings:

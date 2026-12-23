@@ -1,6 +1,7 @@
-"""Pydantic schemas for Telegram and Reddit integration endpoints."""
+"""Pydantic schemas for Telegram, Reddit, ZIP upload, and data_warehouse routes."""
 
 import uuid
+from datetime import datetime
 
 from pydantic import BaseModel, Field
 
@@ -17,14 +18,30 @@ class TelegramSendCodeRequest(BaseModel):
     )
 
 
+class TelegramChallengeRequest(BaseModel):
+    """Request body referencing an active Telegram OTP challenge."""
+
+    challenge_id: str = Field(min_length=1)
+
+
 class TelegramSendCodeResponse(BaseModel):
-    """Response body after initiating Telegram OTP login.
+    """Response body after sending or resending a Telegram OTP code.
 
     Never exposes ``temp_session`` or ``phone_code_hash``.
     """
 
     challenge_id: str
     status: str = "code_sent"
+    delivery_type: str | None = None
+    next_type: str | None = None
+    timeout: int | None = None
+
+
+class TelegramCancelCodeResponse(BaseModel):
+    """Response body for ``POST /api/v1/integrations/telegram/cancel-code``."""
+
+    status: str = "cancelled"
+    cancelled: bool
 
 
 class TelegramVerifyCodeRequest(BaseModel):
@@ -89,3 +106,62 @@ class IngestQueuedResponse(BaseModel):
     platform: str
     persona_id: uuid.UUID
     items_queued: int
+
+
+class ZipUploadResponse(BaseModel):
+    """Response returned after extracting, cleaning, and saving a ZIP export."""
+
+    platform: str
+    persona_id: uuid.UUID
+    account_id: str | None = None
+    conversations_saved: int
+    messages_saved: int
+    warnings: list[str] = Field(default_factory=list)
+
+
+class WarehouseConversationSummary(BaseModel):
+    """Summary of a cleaned conversation stored in PostgreSQL ``data_warehouse``."""
+
+    platform: str
+    conversation_id: str
+    message_count: int
+    is_selected: bool
+    first_message_at: datetime | None = None
+    last_message_at: datetime | None = None
+
+
+class WarehouseConversationsResponse(BaseModel):
+    """Response listing cleaned conversations available for user selection."""
+
+    persona_id: uuid.UUID
+    conversations: list[WarehouseConversationSummary]
+
+
+class ConversationSelectionRequest(BaseModel):
+    """Request body to toggle ``is_selected`` for conversations in ``data_warehouse``."""
+
+    persona_id: uuid.UUID
+    conversation_ids: list[str] = Field(min_length=1)
+    is_selected: bool
+
+
+class ConversationSelectionResponse(BaseModel):
+    """Response reporting how many cleaned rows were updated."""
+
+    persona_id: uuid.UUID
+    updated_messages: int
+    is_selected: bool
+
+
+class RagIndexRequest(BaseModel):
+    """Request body to forward selected ``data_warehouse`` conversations to RAG."""
+
+    persona_id: uuid.UUID
+
+
+class RagIndexResponse(BaseModel):
+    """Response summarizing selected conversations forwarded to RAG."""
+
+    persona_id: uuid.UUID
+    conversations_indexed: int
+    messages_indexed: int

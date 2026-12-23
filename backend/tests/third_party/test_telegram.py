@@ -95,7 +95,7 @@ class FakeTelegramClient:
 @pytest.fixture
 def telegram_env(monkeypatch):
     monkeypatch.setenv("TELEGRAM_API_ID", "123456")
-    monkeypatch.setenv("TELEGRAM_API_HASH", "0123456789abcdef")
+    monkeypatch.setenv("TELEGRAM_API_HASH", "test-telegram-hash")
 
 
 def test_missing_telegram_credentials_raises(monkeypatch):

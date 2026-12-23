@@ -17,6 +17,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    # Redis is used strictly for short-lived OTP challenges (tg:challenge:*) and OAuth CSRF state (reddit:state:*).
     command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
     ports:
       - "6379:6379"
@@ -39,6 +40,8 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-kifi}:${POSTGRES_PASSWORD:-kifi}@postgres:5432/${POSTGRES_DB:-kifi}
       REDIS_URL: redis://redis:6379/0
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-change-jwt-secret-key}
+      # Required Fernet key for encrypting Telegram/Reddit credentials in PostgreSQL.
+      # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
       CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:-}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       ALLOWED_REDIRECT_URLS: ${ALLOWED_REDIRECT_URLS:-http://localhost:3000,http://localhost:8000}
@@ -47,8 +50,10 @@ services:
       - "8000:8000"
     volumes:
       - ./knowledge_pipeline:/knowledge_pipeline:ro
+    # Fail fast at startup if CREDENTIALS_ENCRYPTION_KEY is missing or malformed instead of failing at runtime.
     command: >
-      sh -c "alembic -c db/alembic.ini upgrade head &&
+      sh -c "python -c 'from app.config import get_settings; from app.services.security import validate_encryption_key; validate_encryption_key(get_settings().credentials_encryption_key)' &&
+             alembic -c db/alembic.ini upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000"
     depends_on:
       postgres:

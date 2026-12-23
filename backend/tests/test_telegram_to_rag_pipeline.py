@@ -15,7 +15,7 @@ from rag_bridge import DoneEvent, InferenceRequest, MessagePartEvent, RAGWebSock
 @pytest.mark.asyncio
 async def test_telegram_history_flows_to_rag_websocket_bridge(monkeypatch):
     monkeypatch.setenv("TELEGRAM_API_ID", "123456")
-    monkeypatch.setenv("TELEGRAM_API_HASH", "0123456789abcdef")
+    monkeypatch.setenv("TELEGRAM_API_HASH", "test-telegram-hash")
 
     ts1 = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
     ts2 = datetime(2026, 12, 9, 10, 1, tzinfo=UTC)

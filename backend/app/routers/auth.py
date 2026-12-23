@@ -13,6 +13,7 @@ from app.dependencies import get_app_settings, get_current_user, get_db
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 from app.services.security import create_access_token
 from app.services.user_service import (
+    EmailConflictError,
     InactiveUserError,
     InvalidCredentialsError,
     UserAlreadyExistsError,
@@ -147,6 +148,8 @@ async def _handle_oauth_callback(
 
     try:
         user = await upsert_oauth_user(session, profile)
+    except EmailConflictError as exc:
+        return _oauth_error_response(status.HTTP_409_CONFLICT, str(exc))
     except InactiveUserError as exc:
         return _oauth_error_response(status.HTTP_403_FORBIDDEN, str(exc))
 

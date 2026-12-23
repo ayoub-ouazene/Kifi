@@ -19,15 +19,18 @@ from .exceptions import (
     UnsupportedExportError,
     ZipParserError,
 )
+from .extract import ExtractedZipConversation, extract_zip_messages
 from .models import ConversationSummary, ParseResult
 from .parser import parse_zip
 
 __all__ = [
     "ArchiveTooLargeError",
     "ConversationSummary",
+    "ExtractedZipConversation",
     "InvalidArchiveError",
     "ParseResult",
     "UnsupportedExportError",
     "ZipParserError",
+    "extract_zip_messages",
     "parse_zip",
 ]
