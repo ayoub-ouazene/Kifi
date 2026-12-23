@@ -2,9 +2,12 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 EscalationActionType = Literal["approve", "edit", "take_over"]
+MAX_ESCALATION_ID_UTF8_BYTES = (
+    57  # Leaves 7 bytes for 'esc:ok:' / 'ar:off:' within 64-byte limit.
+)
 
 
 class EscalationAlert(BaseModel):
@@ -26,8 +29,8 @@ class EscalationAlert(BaseModel):
 
     escalation_id: str = Field(
         min_length=1,
-        max_length=50,
-        description="Unique escalation ID (must fit Telegram 64-byte callback data).",
+        max_length=MAX_ESCALATION_ID_UTF8_BYTES,
+        description="Unique escalation ID (<= 57 UTF-8 bytes to fit 64-byte callback_data).",
     )
     workspace_id: str = Field(min_length=1, description="Workspace/owner identifier.")
     telegram_chat_id: int = Field(description="Recipient Telegram chat ID.")
@@ -53,6 +56,21 @@ class EscalationAlert(BaseModel):
         default=None,
         description="Optional suggested reply draft for one-tap approval.",
     )
+
+    @field_validator("escalation_id")
+    @classmethod
+    def _validate_escalation_id(cls, value: str) -> str:
+        """Ensure escalation_id fits safely inside Telegram callback_data."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("escalation_id must not be blank")
+        if ":" in cleaned:
+            raise ValueError("escalation_id must not contain ':'")
+        if len(cleaned.encode("utf-8")) > MAX_ESCALATION_ID_UTF8_BYTES:
+            raise ValueError(
+                f"escalation_id exceeds {MAX_ESCALATION_ID_UTF8_BYTES} UTF-8 bytes"
+            )
+        return cleaned
 
 
 class AccountLinkRequest(BaseModel):
@@ -90,4 +108,28 @@ class EscalationActionResult(BaseModel):
     )
     acted_by_chat_id: int = Field(
         description="Telegram chat ID of the user who acted on the alert."
+    )
+
+
+class AutoReplyDecision(BaseModel):
+    """User's post-action choice on whether to keep auto-reply active for a contact.
+
+    Attributes:
+        escalation_id: Originating escalation identifier.
+        workspace_id: Owning workspace or user identifier.
+        platform: Source platform (e.g., ``"telegram"``, ``"messenger"``, ``"reddit"``).
+        contact_id: Platform-specific identifier for the contact.
+        keep_auto_reply: ``True`` to continue auto-replying; ``False`` to pause.
+        acted_by_chat_id: Telegram chat ID of the user who made the choice.
+    """
+
+    escalation_id: str = Field(min_length=1, description="Originating escalation ID.")
+    workspace_id: str = Field(min_length=1, description="Workspace/owner identifier.")
+    platform: str = Field(min_length=1, description="Source social platform.")
+    contact_id: str = Field(min_length=1, description="External contact identifier.")
+    keep_auto_reply: bool = Field(
+        description="True to continue auto-replying; False to pause."
+    )
+    acted_by_chat_id: int = Field(
+        description="Telegram chat ID of the user who made the decision."
     )

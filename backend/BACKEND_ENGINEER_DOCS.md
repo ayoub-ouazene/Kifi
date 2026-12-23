@@ -222,13 +222,153 @@ Implemented in `backend/app/routers/agents.py`, `backend/app/schemas/agents.py`,
 
 ---
 
-## 4. Environment Variables Reference
+## 4. Bidirectional Telegram Escalation Bot (`backend/telegram_bot/`)
+
+`TelegramEscalationBot` is a standalone `aiogram` v3 service decoupled from FastAPI and PostgreSQL via three async callbacks and an injectable `EscalationStateStore` (default `InMemoryEscalationStateStore`).
+
+### Callback & Outbound Interface
+
+| Direction | Signature | Purpose |
+|---|---|---|
+| Inbound (Account Link) | `on_link_account(req: AccountLinkRequest) -> bool` | Validates `/start <one_time_token>` from Redis (`tg:bot:link:<token>`) and persists `telegram_chat_id` + `telegram_username` |
+| Outbound (Alert Card) | `await bot.send_escalation_alert(alert: EscalationAlert) -> int` | Formats HTML alert (safe escaping + ≤ 4096 UTF-16 units), attaches inline buttons, and saves `EscalationRecord` (`pending`) |
+| Inbound (Resolution) | `on_escalation_action(result: EscalationActionResult) -> None` | Executes once per `escalation_id` (`"approve"`, `"edit"`, or `"take_over"`). Immediately strips original buttons (`reply_markup=None`). |
+| Inbound (Post-Action AR) | `on_auto_reply_decision(decision: AutoReplyDecision) -> None` | Fired once after `Approve` or `Edit Reply` when user taps **Continue Auto-Reply** (`keep_auto_reply=True`) or **Stop Auto-Reply** (`keep_auto_reply=False`) |
+
+### Compact `callback_data` Contract (Strictly ≤ 64 UTF-8 Bytes)
+
+- Escalation card buttons: `esc:ok:<id>` (`approve`), `esc:ed:<id>` (`edit`), `esc:to:<id>` (`take_over`)
+- Post-action follow-up buttons: `ar:on:<id>` (`keep_auto_reply=True`), `ar:off:<id>` (`keep_auto_reply=False`)
+- Standard 36-char UUIDs produce **42–43 bytes**; `EscalationAlert.escalation_id` enforces `<= 57` UTF-8 bytes and disallows `:`.
+
+### Startup / Polling Lifecycle & Production Wiring
+
+```python
+import asyncio
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from rag_bridge import EscalateEvent
+from telegram_bot import (
+    AccountLinkRequest,
+    AutoReplyDecision,
+    EscalationActionResult,
+    EscalationAlert,
+    InvalidLinkTokenError,
+    TelegramEscalationBot,
+)
+
+
+async def handle_link_account(req: AccountLinkRequest) -> bool:
+    key = f"tg:bot:link:{req.token}"
+    cached = await state_store.get_json(key)
+    if not cached:
+        raise InvalidLinkTokenError("Linking token is invalid or expired.")
+    await state_store.delete(key)
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, uuid.UUID(cached["user_id"]))
+        if user is None:
+            return False
+        user.telegram_chat_id = req.telegram_chat_id
+        user.telegram_username = req.telegram_username
+        await session.commit()
+    return True
+
+
+async def handle_escalation_action(result: EscalationActionResult) -> None:
+    async with AsyncSessionLocal() as session:
+        esc = await session.get(Escalation, uuid.UUID(result.escalation_id))
+        if esc is None or esc.status == "resolved":
+            return  # Transactional guard for multi-worker safety
+        if result.action == "approve":
+            esc.status = "resolved"
+            esc.resolved_action = "approved"
+            await dispatch_outbound_reply(esc.platform, esc.contact_id, esc.suggested_draft)
+        elif result.action == "edit":
+            esc.status = "resolved"
+            esc.resolved_action = "edited"
+            esc.custom_reply_text = result.custom_reply_text
+            await dispatch_outbound_reply(esc.platform, esc.contact_id, result.custom_reply_text)
+        elif result.action == "take_over":
+            esc.status = "resolved"
+            esc.resolved_action = "taken_over"
+            await set_contact_auto_reply(session, esc.workspace_id, esc.platform, esc.contact_id, "paused_manual")
+        await session.commit()
+
+
+async def handle_auto_reply_decision(decision: AutoReplyDecision) -> None:
+    new_status = "active" if decision.keep_auto_reply else "paused_manual"
+    async with AsyncSessionLocal() as session:
+        await set_contact_auto_reply(
+            session, decision.workspace_id, decision.platform, decision.contact_id, new_status
+        )
+        await session.commit()
+
+
+escalation_bot = TelegramEscalationBot(
+    on_link_account=handle_link_account,
+    on_escalation_action=handle_escalation_action,
+    on_auto_reply_decision=handle_auto_reply_decision,
+    state_store=postgres_or_redis_escalation_store,  # Replace InMemoryEscalationStateStore in prod
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.escalation_bot = escalation_bot
+    polling_task = asyncio.create_task(escalation_bot.start_polling())
+    try:
+        yield
+    finally:
+        await escalation_bot.stop()
+        polling_task.cancel()
+```
+
+> **Multi-worker note:** Telegram permits only one active `getUpdates` poller per `TELEGRAM_BOT_TOKEN`. Run `start_polling()` in a single dedicated worker process in production, and inject a PostgreSQL/Redis-backed `EscalationStateStore` so state survives restarts.
+
+### Triggering Alerts from `RAGWebSocketBridge`
+
+1. **Before calling `bridge.stream_inference()`:** Check the contact's auto-reply status (`active` vs. `paused_manual` / `paused_until`); skip AI inference when paused.
+2. **When `EscalateEvent` arrives:** Insert a `pending` row in PostgreSQL `escalations`, then call:
+
+```python
+if isinstance(event, EscalateEvent):
+    alert = EscalationAlert(
+        escalation_id=str(escalation_row.id),
+        workspace_id=str(persona.user_id),
+        telegram_chat_id=owner.telegram_chat_id,
+        platform=platform,
+        contact_name=contact_name,
+        contact_id=contact_id,
+        incoming_messages=[m["text"] for m in conversation_history],
+        reason=event.reason,
+        confidence=event.confidence,
+        suggested_draft=getattr(event, "suggested_draft", None),  # Hides Approve button when None
+    )
+    await request.app.state.escalation_bot.send_escalation_alert(alert)
+```
+
+### Bot Exceptions & Error Handling
+
+| Exception | Cause | Recommended Action |
+|---|---|---|
+| `TelegramBotConfigError` | Missing or whitespace-only `TELEGRAM_BOT_TOKEN` | Fail startup / HTTP `500` |
+| `TelegramDeliveryError` | Telegram API rejected `send_message` or non-benign `edit_message_text` | Log warning, keep `escalations` row `pending` for retry/dashboard view |
+| `InvalidLinkTokenError` | `/start <token>` missing/expired in Redis | Caught internally by bot and displayed to user as a friendly retry message |
+
+*(Benign `TelegramBadRequest: message is not modified` is suppressed inside the bot. Callback queries always call `answer()` promptly so Telegram's spinner never hangs.)*
+
+---
+
+## 5. Environment Variables Reference
 
 | Variable | Module | Description |
 |---|---|---|
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` | `auth` | Google OAuth 2.0 credentials |
 | `META_APP_ID` / `META_APP_SECRET` / `META_REDIRECT_URI` | `auth` | Meta OAuth 2.0 credentials |
 | `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | `integrations` | Telegram MTProto API credentials |
+| `TELEGRAM_BOT_TOKEN` | `telegram_bot` | Bot API token from `@BotFather` |
+| `TELEGRAM_BOT_USERNAME` | `telegram_bot` | Public bot username (no `@`) for `t.me/<username>?start=<token>` deep links |
 | `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` / `REDDIT_REDIRECT_URI` | `integrations` | Reddit OAuth2 app credentials |
 | `REDDIT_USER_AGENT` | `integrations` | Descriptive header (default `web:kifi-app:v1.0.0 (by /u/kifi_dev)`) |
 | `RAG_WS_URL` | `rag_bridge` | RAG WebSocket URL (default `ws://localhost:8001/ws/inference`) |

@@ -1,15 +1,21 @@
 """Public API for the standalone bidirectional Telegram Escalation Bot."""
 
 from .bot import (
+    AUTO_REPLY_CALLBACK_PREFIX,
     CALLBACK_PREFIX,
     MAX_CALLBACK_DATA_BYTES,
+    MAX_MESSAGE_LENGTH,
     EditReplyStates,
+    OnAutoReplyDecisionCallback,
     OnEscalationActionCallback,
     OnLinkAccountCallback,
     TelegramEscalationBot,
+    build_auto_reply_callback_data,
+    build_auto_reply_keyboard,
     build_callback_data,
     build_escalation_keyboard,
     format_escalation_alert,
+    parse_auto_reply_callback_data,
     parse_callback_data,
 )
 from .config import TelegramBotConfig, settings
@@ -20,21 +26,38 @@ from .exceptions import (
     TelegramDeliveryError,
 )
 from .schemas import (
+    MAX_ESCALATION_ID_UTF8_BYTES,
     AccountLinkRequest,
+    AutoReplyDecision,
     EscalationActionResult,
     EscalationActionType,
     EscalationAlert,
 )
+from .state import (
+    EscalationRecord,
+    EscalationStateStore,
+    EscalationStatus,
+    InMemoryEscalationStateStore,
+)
 
 __all__ = [
+    "AUTO_REPLY_CALLBACK_PREFIX",
     "CALLBACK_PREFIX",
     "MAX_CALLBACK_DATA_BYTES",
+    "MAX_ESCALATION_ID_UTF8_BYTES",
+    "MAX_MESSAGE_LENGTH",
     "AccountLinkRequest",
+    "AutoReplyDecision",
     "EditReplyStates",
     "EscalationActionResult",
     "EscalationActionType",
     "EscalationAlert",
+    "EscalationRecord",
+    "EscalationStateStore",
+    "EscalationStatus",
+    "InMemoryEscalationStateStore",
     "InvalidLinkTokenError",
+    "OnAutoReplyDecisionCallback",
     "OnEscalationActionCallback",
     "OnLinkAccountCallback",
     "TelegramBotConfig",
@@ -42,9 +65,12 @@ __all__ = [
     "TelegramBotError",
     "TelegramDeliveryError",
     "TelegramEscalationBot",
+    "build_auto_reply_callback_data",
+    "build_auto_reply_keyboard",
     "build_callback_data",
     "build_escalation_keyboard",
     "format_escalation_alert",
+    "parse_auto_reply_callback_data",
     "parse_callback_data",
     "settings",
 ]

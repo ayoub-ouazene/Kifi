@@ -207,3 +207,20 @@ _(Note: `confidence` is optional and may be `null`.)_
 ```
 
 > **Terminal guarantee:** Every request must end with exactly one terminal event (`done`, `escalate`, or `error`) so the backend bridge releases the per-`request_id` queue cleanly.
+
+---
+
+## 3. How `EscalateEvent` Maps to the Telegram Escalation Bot (`backend/telegram_bot/`)
+
+When your RAG server emits an `escalate` event, the backend creates an escalation record and delivers an interactive card to the owner's linked Telegram chat via `TelegramEscalationBot.send_escalation_alert()`.
+
+| RAG `EscalateEvent` Field | Telegram Alert UI | Notes |
+|---|---|---|
+| `reason` | **Reason:** line on the alert card | Plain text (truncated cleanly and HTML-escaped before delivery; `<`, `>`, `&`, `_`, `*`, backticks, emojis are all safe) |
+| `confidence` | **Confidence:** percentage (`round(confidence * 100)%`) | Float strictly in `[0.0, 1.0]` |
+| `suggested_draft` *(optional extension)* | **Suggested draft:** blockquote + **`✅ Approve`** button | **When omitted / `null` / blank:** the **`✅ Approve`** button is automatically hidden, leaving only **`✏️ Edit Reply`** and **`🛑 Take Over`**. *(Note: current `rag_bridge.schemas.EscalateEvent` does not yet declare `suggested_draft`; add it as `str | None = None` when your server starts emitting escalation drafts.)* |
+
+### Auto-Reply Pause Behavior (Before Calling `/ws/inference`)
+
+- If the owner clicks **`🛑 Take Over`** on an alert — or taps **`⏸️ Stop Auto-Reply`** in the post-action confirmation sent after **`Approve`** / **`Edit Reply`** — the contact's auto-reply status is persisted as `paused_manual`.
+- Kifi checks the contact's auto-reply status **before** calling `RAGWebSocketBridge.stream_inference()`, so paused contacts will not trigger further RAG inference calls until re-enabled from the Kifi dashboard.

@@ -6,6 +6,7 @@ import uuid
 
 from telegram_bot import (
     AccountLinkRequest,
+    AutoReplyDecision,
     EscalationActionResult,
     EscalationAlert,
     TelegramEscalationBot,
@@ -29,11 +30,22 @@ async def _log_action(result: EscalationActionResult) -> None:
     )
 
 
+async def _log_auto_reply_decision(decision: AutoReplyDecision) -> None:
+    """Print post-action Continue/Stop Auto-Reply decision."""
+    print(
+        f"\n[AUTO_REPLY] escalation_id={decision.escalation_id} "
+        f"workspace_id={decision.workspace_id} platform={decision.platform!r} "
+        f"contact_id={decision.contact_id!r} keep_auto_reply={decision.keep_auto_reply} "
+        f"chat_id={decision.acted_by_chat_id}"
+    )
+
+
 async def _run_poll(send_alert_chat_id: int | None) -> None:
     """Start live polling and optionally send a sample escalation alert."""
     bot = TelegramEscalationBot(
         on_link_account=_log_link,
         on_escalation_action=_log_action,
+        on_auto_reply_decision=_log_auto_reply_decision,
     )
     try:
         if send_alert_chat_id is not None:
@@ -58,7 +70,8 @@ async def _run_poll(send_alert_chat_id: int | None) -> None:
                 f"to chat_id={send_alert_chat_id}"
             )
         print(
-            "[BOT] Polling started. Open your bot on Telegram and press Ctrl+C to stop."
+            "[BOT] Polling started. Try Approve, Edit Reply, Take Over, "
+            "and Continue/Stop Auto-Reply on Telegram. Press Ctrl+C to stop."
         )
         await bot.start_polling()
     finally:

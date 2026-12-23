@@ -20,7 +20,7 @@ class TelegramBotConfig:
         bot_username: Public bot username (without leading ``@``) for deep links.
     """
 
-    bot_token: str | None = os.getenv("TELEGRAM_BOT_TOKEN") or None
+    bot_token: str | None = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or None
     bot_username: str | None = (
         os.getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@") or None
     )
