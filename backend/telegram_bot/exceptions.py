@@ -19,3 +19,7 @@ class TelegramDeliveryError(TelegramBotError):
 
 class InvalidLinkTokenError(TelegramBotError):
     """Raised when a ``/start <token>`` account-linking token is invalid or expired."""
+
+
+class TelegramWebhookAuthError(TelegramBotError):
+    """Raised (HTTP 403) when ``X-Telegram-Bot-Api-Secret-Token`` is missing or invalid."""
