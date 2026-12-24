@@ -1,12 +1,14 @@
 # RAG Engineer Integration Guide (Moncef)
 
+> **⚠️ PERMANENT CHANGE — REDDIT REMOVED:** Reddit has been permanently dropped from Kifi. Remove any Reddit dataset, style-conditioning, or metadata references. Active platforms are strictly **`telegram`**, **`instagram`**, **`messenger`**, and **`whatsapp`**.
+
 > Living reference for consuming extracted social messages from `integrations/` and implementing the `/ws/inference` server consumed by `rag_bridge/`. Keep appending new pipeline/inference contracts here as sprints progress.
 
 ---
 
 ## 1. Ingestion Contracts (`backend/integrations/` -> `clean_messages` -> `data_warehouse` -> RAG)
 
-All extracted messages (ZIP uploads, Telegram, and Reddit) pass through `clean_messages()` first, are stored as cleaned rows in PostgreSQL `data_warehouse` for user conversation selection (`is_selected=True`), and the selected conversations are then pushed to your chunking and Qdrant/Milvus vector indexing pipeline.
+All extracted messages (ZIP uploads and Telegram) pass through `clean_messages()` first, are stored as cleaned rows in PostgreSQL `data_warehouse` for user conversation selection (`is_selected=True`), and the selected conversations are then pushed to your chunking and Qdrant/Milvus vector indexing pipeline.
 
 ### Exact Payloads Emitted by `integrations/`
 
@@ -24,29 +26,11 @@ Returns `list[dict]` (up to `limit` most recent non-empty text messages, newest-
 }
 ```
 
-#### B. Reddit (`fetch_reddit_pms`)
-
-Returns `list[dict]` already deduplicated, grouped consecutively by `thread_id` (`first_message_name`), and sorted chronologically by `created_utc` ascending:
-
-```json
-{
-  "id": "t4_m2",
-  "thread_id": "t4_m1",
-  "author": "friend_user",
-  "dest": "me_user",
-  "is_me": false,
-  "subject": "Re: Project",
-  "body": "Wlh rani chweya m9iyo9 doka",
-  "created_utc": 1796544900.0
-}
-```
-
 ### Mapping into `MessagesDocument` (`knowledge_pipeline/steps/clean.py`)
 
 `clean_messages` expects `MessagesDocument(participant_name=..., messages=[...])` where each message item has `sender_name: str`, `timestamp_ms: int` (milliseconds), and `content: str`.
 
 ```python
-from collections import defaultdict
 from datetime import datetime
 
 
@@ -65,43 +49,14 @@ def telegram_to_messages_document(
         sender = owner_name if msg["is_me"] else (dialog_name or str(msg.get("sender_id") or "unknown"))
         converted.append({"sender_name": sender, "timestamp_ms": ts_ms, "content": msg["text"]})
     return {"participant_name": dialog_name, "messages": converted}
-
-
-def reddit_pms_to_messages_documents(owner_username: str, raw_pms: list[dict]) -> list[dict]:
-    """Group fetch_reddit_pms() output by thread_id for clean_messages()."""
-    by_thread: dict[str, list[dict]] = defaultdict(list)
-    for pm in raw_pms:
-        by_thread[pm["thread_id"]].append(pm)
-
-    docs = []
-    for thread_messages in by_thread.values():
-        participant = next(
-            (
-                (pm["dest"] if pm["is_me"] else pm["author"])
-                for pm in thread_messages
-                if (pm["dest"] if pm["is_me"] else pm["author"])
-            ),
-            "unknown",
-        )
-        converted = [
-            {
-                "sender_name": pm["author"] or (owner_username if pm["is_me"] else participant),
-                "timestamp_ms": int(pm["created_utc"] * 1000),
-                "content": pm["body"],
-            }
-            for pm in thread_messages
-            if pm.get("body")
-        ]
-        docs.append({"participant_name": participant, "messages": converted})
-    return docs
 ```
 
 ### Important Pipeline Alignment Notes
 
 1. **1-on-1 vs. Group chats (`clean.py` Step 1):** `clean_messages` skips documents with `> 2` unique `sender_name` values. Only send `is_user=True` Telegram dialogs (`list_telegram_dialogs`) into persona style indexing; route `is_group=True` dialogs to the Group Chat Summarizer.
-2. **Minimum message count (`clean.py` Step 2):** `clean_messages` currently drops documents with `< 100` raw messages. Reddit PM threads (and shorter Telegram chats) may have fewer than 100 messages per thread—consider a source-aware threshold or per-persona aggregation.
-3. **Burst debouncing & PII:** `timestamp_ms` must be integer milliseconds for the `120_000` ms burst merger. Both extractors return raw text—always pass through PII/profanity filtering before embedding.
-4. **Vector DB metadata isolation:** Tag every indexed chunk with `{"user_id": str(user_id), "persona_id": str(persona_id), "platform": "telegram" | "reddit"}` (plus `"chat_id"` or `"thread_id"`).
+2. **Minimum message count (`clean.py` Step 2):** `clean_messages` currently drops documents with `< 100` raw messages. Shorter Telegram chats may have fewer than 100 messages per thread—consider a source-aware threshold or per-persona aggregation.
+3. **Burst debouncing & PII:** `timestamp_ms` must be integer milliseconds for the `120_000` ms burst merger. Extractors return raw text—always pass through PII/profanity filtering before embedding.
+4. **Vector DB metadata isolation:** Tag every indexed chunk with `{"user_id": str(user_id), "persona_id": str(persona_id), "platform": "telegram" | "instagram" | "messenger" | "whatsapp"}` (plus `"chat_id"` or `"conversation_id"`).
 
 ---
 
@@ -225,3 +180,37 @@ When your RAG server emits an `escalate` event, the backend creates an escalatio
 - **Upstream gating (nothing to build in RAG):** Global (`global_paused`), per-platform (`platform_auto_reply_settings`), and per-contact-on-platform (`(workspace_id, platform, contact_id)`) pause/resume controls are enforced **upstream** by the backend via `AutoReplyControlStore.can_auto_reply()` **before** `RAGWebSocketBridge.stream_inference()` is called.
 - You do **not** need to store or check pause/resume state inside the RAG service.
 - If the owner clicks **`🛑 Take Over`**, taps **`⏸️ Stop Auto-Reply`**, or runs `/pause_all`, `/pause <platform>`, or pauses a contact in `/contacts`, incoming DMs for that scope will simply stop invoking `/ws/inference` until resumed.
+
+---
+
+## 4. Live Adapter Debounced `InferenceRequest` Contract (`backend/live_adapters/`)
+
+`LiveMessagePipeline` merges rapid consecutive messages from the same contact (via `BurstDebouncer`, default `SlidingWindowDebouncer` with `LIVE_DEBOUNCE_SECONDS=3.0` and `LIVE_MAX_BURST_MESSAGES=10`) and sends:
+
+```json
+{
+  "request_id": "uuid-v4",
+  "user_id": "<workspace_id>",
+  "persona_id": "<persona_id>",
+  "contact_id": "<platform_contact_id>",
+  "mode": "live_reply",
+  "conversation_history": [
+    {"sender": "Ayoub", "text": "Mrahba", "timestamp": "2026-12-23T10:00:00+00:00"},
+    {"sender": "Ahmed", "text": "slm\ncv?\nwin rak", "timestamp": "2026-12-23T10:00:04+00:00"}
+  ],
+  "metadata": {
+    "platform": "instagram",
+    "account_id": "ig-1",
+    "contact_name": "Ahmed",
+    "burst_size": 3
+  }
+}
+```
+
+- **Ordering:** `conversation_history` contains up to 20 recent turns oldest → newest, followed by the newly flushed debounced burst turn.
+- **Swapping debouncer:** You can drop in your own debouncer implementation by conforming to `BurstDebouncer` (`submit(event, flush_cb)` + `shutdown()`) in `backend/live_adapters/interfaces.py`.
+- **Escalation routing:** When your server emits `EscalateEvent` (with optional future `suggested_draft`), the pipeline does **not** send any message to the end contact — it routes an `EscalationAlert` straight to the owner's linked Telegram bot. On `ErrorEvent` or bridge errors, the pipeline fails closed and sends nothing to the contact.
+- **Active platform constraints:** Supported live platforms are strictly `telegram` (**4,096 UTF-16 unit** auto-split), `instagram` (**1,000-byte UTF-8** cap, auto-split), `messenger`, and `whatsapp` (**4,096-character** limit, auto-split, BSUID-compatible). Prefer short natural bubbles on all platforms.
+- **Telegram webhook transport:** Switching both Telegram bots from polling to webhook transport (`backend/telegram_bot/webhook.py`) does **not** change `InferenceRequest` or `RAGWebSocketBridge` contracts.
+
+> *For business rules, console setup, legal/App Review, secret rotation, and launch cutover steps, see `PRODUCTION_LAUNCH_GUIDE.md`.*

@@ -1,22 +1,13 @@
-"""Standalone interactive CLI script to verify Telegram and Reddit flows locally."""
+"""Standalone interactive CLI script to verify Telegram MTProto flows locally."""
 
 import argparse
 import asyncio
 import json
 import os
-from urllib.parse import parse_qs, urlparse
 
 from telethon import functions
 from telethon.errors import SessionPasswordNeededError
 
-from auth.security import generate_state, verify_state
-from integrations.reddit import (
-    exchange_reddit_code,
-    fetch_reddit_pms,
-    get_reddit_auth_url,
-    get_reddit_user_profile,
-    refresh_reddit_token,
-)
 from integrations.telegram import (
     TelegramBridge,
     _build_user_info,
@@ -139,49 +130,17 @@ async def run_telegram_flow(session_string: str | None = None) -> None:
         print(json.dumps(messages[:5], indent=2, ensure_ascii=False))
 
 
-async def run_reddit_flow() -> None:
-    """Interactively test Reddit OAuth2 URL, token exchange/refresh, and PM export."""
-    state = generate_state()
-    auth_url = get_reddit_auth_url(state)
-    print("Open this URL in your browser and authorize the app:\n")
-    print(auth_url)
-
-    callback = input(
-        "\nPaste the full callback URL (or just the `code` value): "
-    ).strip()
-    if callback.startswith("http"):
-        parsed = parse_qs(urlparse(callback).query)
-        incoming_state = (parsed.get("state") or [None])[0]
-        if not verify_state(state, incoming_state):
-            raise ValueError("CSRF state mismatch on Reddit callback URL")
-        code = (parsed.get("code") or [""])[0]
-    else:
-        code = callback
-
-    tokens = await exchange_reddit_code(code)
-    print("Tokens acquired. Scope:", tokens["scope"])
-
-    profile = await get_reddit_user_profile(tokens["access_token"])
-    print("Reddit profile:", json.dumps(profile, indent=2))
-
-    pms = await fetch_reddit_pms(tokens["access_token"], max_pages=2)
-    print(f"\nFetched {len(pms)} normalized PMs:")
-    print(json.dumps(pms[:5], indent=2, ensure_ascii=False))
-
-    if tokens.get("refresh_token"):
-        refreshed = await refresh_reddit_token(tokens["refresh_token"])
-        print("\nRefresh token check succeeded. New scope:", refreshed["scope"])
-
-
 async def main() -> None:
-    """Parse CLI arguments and run the chosen integration verification flow."""
+    """Parse CLI arguments and run the Telegram verification flow."""
     parser = argparse.ArgumentParser(
-        description="Verify Kifi Telegram & Reddit integrations."
+        description="Verify Kifi Telegram MTProto integration."
     )
     parser.add_argument(
         "provider",
-        choices=["telegram", "reddit", "all"],
-        help="Which integration flow to run interactively.",
+        choices=["telegram"],
+        default="telegram",
+        nargs="?",
+        help="Integration flow to run interactively (telegram).",
     )
     parser.add_argument(
         "--session",
@@ -190,10 +149,7 @@ async def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.provider in ("telegram", "all"):
-        await run_telegram_flow(session_string=args.session)
-    if args.provider in ("reddit", "all"):
-        await run_reddit_flow()
+    await run_telegram_flow(session_string=args.session)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 """Alembic environment configuration for the Kifi database.
 
 Supports both *offline* (SQL script generation) and *online* (async engine)
-migration modes.  The database URL is read exclusively from the
-``DATABASE_URL`` environment variable so that credentials are never stored in
+migration modes.  The database URL is read exclusively from
+``DATABASE_MIGRATION_URL`` (falling back to ``DATABASE_URL`` for backward
+compatibility with local test runs) so credentials are never stored in
 ``alembic.ini``.
 
 Usage (from the repo root or ``backend/`` directory)::
@@ -47,13 +48,19 @@ target_metadata = Base.metadata
 
 
 def _get_url() -> str:
-    """Return the database URL from the environment.
+    """Return the migration database URL from the environment.
+
+    Prefers ``DATABASE_MIGRATION_URL`` (direct/unpooled Neon URL), falling back
+    to ``DATABASE_URL`` for local/test runs.
 
     Returns:
-        The value of ``DATABASE_URL`` if set, otherwise an empty string
-        (which will cause Alembic to raise a clear configuration error).
+        The resolved migration URL, or empty string if unset.
     """
-    return os.environ.get("DATABASE_URL", config.get_main_option("sqlalchemy.url", ""))
+    return (
+        os.environ.get("DATABASE_MIGRATION_URL")
+        or os.environ.get("DATABASE_URL")
+        or config.get_main_option("sqlalchemy.url", "")
+    )
 
 
 # ---------------------------------------------------------------------------

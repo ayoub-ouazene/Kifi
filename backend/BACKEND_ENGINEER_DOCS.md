@@ -1,6 +1,17 @@
 # Backend Engineer Integration Guide (Chouaib)
 
-> Living reference for FastAPI routes, session/state orchestration, and error handling across `auth/`, `integrations/`, and `rag_bridge/`. Keep appending new route contracts here as sprints progress.
+> **⚠️ PERMANENT CHANGE — REDDIT REMOVED:** Reddit has been permanently dropped from Kifi (API requests closed, no inbox webhook support). Active platforms are strictly **`telegram`**, **`instagram`**, and **`messenger`**.
+>
+> **Backend/Frontend cleanup list (safe to remove together in one PR):**
+> - `backend/app/routers/integrations.py` (55 matches: `/reddit/login`, `/reddit/callback`, `/reddit/ingest`, `_reddit_state_key`, Reddit exception handlers)
+> - `backend/app/schemas/integrations.py` (lines 1, 95-96: `RedditIngestRequest`)
+> - `backend/app/services/ingestion_bridge.py` (12 matches: `fetch_reddit_pms`, `reddit_pms_to_messages_documents`, `ingest_reddit_pms`)
+> - `backend/app/services/social_store.py` (14 matches: `save_reddit_connection`, `load_reddit_connection`)
+> - `backend/tests/conftest.py` (lines 44-50: `REDDIT_*` env fixtures) & `backend/tests/test_app_integrations.py` (47 matches)
+> - Once removed, also delete `backend/integrations/reddit.py` and Reddit exports in `backend/integrations/{__init__,config,exceptions,schemas}.py` *(kept temporarily only so `app/` does not hit `ImportError` right now)*.
+> - Frontend (Aymen): remove any Reddit Connect card, `/integrations/reddit/complete` route, and Reddit icons.
+
+> Living reference for FastAPI routes, session/state orchestration, and error handling across `auth/`, `integrations/`, `telegram_bot/`, `live_adapters/`, and `rag_bridge/`. Keep appending new route contracts here as sprints progress.
 
 ---
 
@@ -334,7 +345,7 @@ from telegram_bot import ContactKey
 decision = await control_store.can_auto_reply(
     ContactKey(
         workspace_id=str(owner.id),
-        platform=platform,        # e.g. "instagram", "telegram", "messenger", "reddit", "whatsapp"
+        platform=platform,        # "telegram", "instagram", or "messenger"
         contact_id=contact_id,    # platform-specific ID (never match by display_name!)
     )
 )
@@ -346,19 +357,62 @@ if not decision.allowed:
 - **Shared source of truth:** When `control_store` is injected, `Take Over`, `Stop Auto-Reply`, and `Continue Auto-Reply` automatically call `control_store.set_contact_status(...)` (`paused_manual` / `active`), so avoid duplicating that contact-status write inside `on_escalation_action` / `on_auto_reply_decision`.
 - **64-byte `callback_data` & ownership safety:** Control buttons use opaque bounded LRU refs (`ctrl:ct:<ref>:<page>`, `ctrl:pt:<ref>:<0|1>`, etc.) scoped to `workspace_id`, so long Meta PSIDs never overflow 64 bytes and User A cannot toggle User B's contacts.
 
+### Telegram Webhook Routes (Production Default)
+
+Production defaults to `TELEGRAM_TRANSPORT=webhook` via the shared `TelegramWebhookHandler` (`backend/telegram_bot/webhook.py`). Do **not** call `setWebhook` inside every container startup — register webhooks once at deploy time via `uv run python -m scripts.manage_telegram_webhooks --bot both set`, keep `TELEGRAM_DELETE_WEBHOOK_ON_SHUTDOWN=false`, and close sessions via `await handler.close()` on shutdown.
+
+```python
+from fastapi import APIRouter, Header, HTTPException, Request, status
+from telegram_bot import TelegramWebhookAuthError
+
+tg_router = APIRouter(prefix="/webhooks/telegram", tags=["webhooks"])
+
+# Created once during app lifespan:
+# escalation_wh = escalation_bot.create_escalation_webhook_handler(dedup_store=pg_or_redis_tg_dedup)
+# business_wh   = business_adapter.create_business_webhook_handler(dedup_store=pg_or_redis_tg_dedup)
+
+
+@tg_router.post("/escalation")
+async def telegram_escalation_webhook(
+    request: Request,
+    secret_token: str | None = Header(default=None, alias="X-Telegram-Bot-Api-Secret-Token"),
+) -> dict[str, str]:
+    payload = await request.json()
+    try:
+        outcome = await request.app.state.escalation_wh.handle_raw_update(secret_token, payload)
+    except TelegramWebhookAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return {"status": outcome}
+
+
+@tg_router.post("/business")
+async def telegram_business_webhook(
+    request: Request,
+    secret_token: str | None = Header(default=None, alias="X-Telegram-Bot-Api-Secret-Token"),
+) -> dict[str, str]:
+    payload = await request.json()
+    try:
+        outcome = await request.app.state.business_wh.handle_raw_update(secret_token, payload)
+    except TelegramWebhookAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return {"status": outcome}
+```
+
 ```python
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.escalation_bot = escalation_bot
-    polling_task = asyncio.create_task(escalation_bot.start_polling())
+    app.state.escalation_wh = escalation_bot.create_escalation_webhook_handler(dedup_store=tg_dedup)
+    app.state.business_wh = business_adapter.create_business_webhook_handler(dedup_store=tg_dedup)
     try:
         yield
     finally:
-        await escalation_bot.stop()
-        polling_task.cancel()
+        await app.state.live_pipeline.shutdown()
+        await app.state.business_wh.close()      # Does NOT delete webhook when flag=false
+        await app.state.escalation_wh.close()    # Does NOT delete webhook when flag=false
 ```
 
-> **Multi-worker note:** Telegram permits only one active `getUpdates` poller per `TELEGRAM_BOT_TOKEN`. Run `start_polling()` in a single dedicated worker process in production, and inject a PostgreSQL/Redis-backed `EscalationStateStore` so state survives restarts.
+> **Background execution & state constraints:** Keep strong references to any `asyncio.create_task(...)` background tasks on persistent containers (or use a durable queue / `waitUntil` if running serverless). Swap `MemoryStorage`, `ControlCallbackRefs`, `InMemoryEscalationStateStore`, `InMemoryTelegramUpdateDedupStore`, and `SlidingWindowDebouncer` to PostgreSQL/Redis before running multiple replicas or serverless workers. Polling (`start_polling()`) is strictly for local CLI scripts.
 
 ### Triggering Alerts from `RAGWebSocketBridge`
 
@@ -386,7 +440,8 @@ if isinstance(event, EscalateEvent):
 
 | Exception | Cause | Recommended Action |
 |---|---|---|
-| `TelegramBotConfigError` | Missing or whitespace-only `TELEGRAM_BOT_TOKEN` | Fail startup / HTTP `500` |
+| `TelegramBotConfigError` | Missing or invalid token / `secret_token` / HTTPS webhook URL | Fail startup / HTTP `500` |
+| `TelegramWebhookAuthError` | Missing or mismatched `X-Telegram-Bot-Api-Secret-Token` | Return HTTP `403` |
 | `TelegramDeliveryError` | Telegram API rejected `send_message` or non-benign `edit_message_text` | Log warning, keep `escalations` row `pending` for retry/dashboard view |
 | `InvalidLinkTokenError` | `/start <token>` missing/expired in Redis | Caught internally by bot and displayed to user as a friendly retry message |
 
@@ -394,16 +449,173 @@ if isinstance(event, EscalateEvent):
 
 ---
 
-## 5. Environment Variables Reference
+## 5. Live Social Connectors & Orchestrator (`backend/live_adapters/`)
+
+`backend/live_adapters/` connects incoming live DMs (**Telegram Auto-Reply Bot**, optional **Telegram MTProto**, **Instagram**, **Facebook Messenger**, and **WhatsApp Business**) to `AutoReplyControlStore`, `RAGWebSocketBridge`, `TelegramEscalationBot`, and a shared `OutboundSenderRegistry`. Reddit has been permanently removed.
+
+### A. FastAPI Webhook Routes — 3 Dedicated Meta Endpoints
+
+All three Meta products share `verify_webhook_signature` (exact `raw_body = await request.body()` **before** `json.loads`) and `verify_meta_webhook_challenge` (shared `META_WEBHOOK_VERIFY_TOKEN` or per-product overrides):
+
+- **Messenger (`object == "page"`):** `GET` / `POST` `/webhooks/meta/messenger`
+- **Instagram (`object == "instagram"`):** `GET` / `POST` `/webhooks/meta/instagram`
+- **WhatsApp (`object == "whatsapp_business_account"`):** `GET` / `POST` `/webhooks/meta/whatsapp`
+
+```python
+import asyncio
+import json
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from live_adapters import (
+    MetaWebhookPlatform,
+    WebhookSignatureError,
+    WebhookVerificationError,
+    parse_instagram_webhook_payload,
+    parse_messenger_webhook_payload,
+    parse_whatsapp_webhook_payload,
+    verify_meta_webhook_challenge,
+    verify_webhook_signature,
+)
+
+router = APIRouter(prefix="/webhooks/meta", tags=["webhooks"])
+
+_PARSERS = {
+    "messenger": parse_messenger_webhook_payload,
+    "instagram": parse_instagram_webhook_payload,
+    "whatsapp": parse_whatsapp_webhook_payload,
+}
+
+
+@router.get("/{platform}")
+async def meta_webhook_verify(
+    platform: MetaWebhookPlatform,
+    mode: str | None = Query(default=None, alias="hub.mode"),
+    verify_token: str | None = Query(default=None, alias="hub.verify_token"),
+    challenge: str | None = Query(default=None, alias="hub.challenge"),
+) -> Response:
+    try:
+        echo = verify_meta_webhook_challenge(platform, mode, verify_token, challenge)
+    except WebhookVerificationError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return Response(content=echo, media_type="text/plain")
+
+
+@router.post("/{platform}")
+async def meta_webhook_ingest(
+    platform: MetaWebhookPlatform, request: Request
+) -> dict[str, str]:
+    raw_body = await request.body()  # Exact raw bytes BEFORE json.loads!
+    sig = request.headers.get("X-Hub-Signature-256")
+    try:
+        verify_webhook_signature(raw_body, sig, app_settings.meta_app_secret or "")
+    except WebhookSignatureError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+    payload = json.loads(raw_body)
+    events = await _PARSERS[platform](payload, request.app.state.account_resolver)
+    for event in events:
+        asyncio.create_task(request.app.state.live_pipeline.handle_incoming(event))
+    return {"status": "ok"}  # Return 200 OK in < 5s; heavy work runs async
+```
+
+> **Hosting Note:** Vercel is suitable for the frontend and stateless webhook handlers (`POST /webhooks/meta/*` returning `< 5s`), whereas persistent `aiogram` long-polling (`TelegramBusinessBotAdapter.start_polling()` / `TelegramEscalationBot`) requires a long-lived container host (Railway, Fly.io, Render, VPS, or Docker). If deploying the backend on Vercel serverless, switch both Telegram bots from long-polling to Telegram webhook mode instead.
+
+### B. Telegram Business Bot (`telegram_business.py` — **Kifi Auto-Reply**, Primary Live Mode)
+
+- **Separate bot from Escalation Bot:** uses `TELEGRAM_BUSINESS_BOT_TOKEN` / `TELEGRAM_BUSINESS_BOT_USERNAME` (enable **Secretary Mode**, formerly *Business Mode*, once in `@BotFather` — never reuse `TELEGRAM_BOT_TOKEN`).
+- **Bot API 9.0+ permissions:** `TelegramBusinessBotAdapter` reads `conn.rights.can_reply` (`BusinessBotRights.can_reply`) first and only falls back to deprecated top-level `conn.can_reply` when `conn.rights is None`. Any extra sensitive rights enabled (e.g., `can_edit_name`, `can_transfer_stars`, `can_manage_stories`, `can_delete_all_messages`, `can_transfer_and_upgrade_gifts`) trigger a warning log without crashing.
+- **Exact bot commands (`BUSINESS_BOT_COMMANDS`):** `/start` (supports `/start <token>` via `on_link_account`), `/status` (reads `connection_store.get_connection_by_user_chat_id()`), and `/help` (points users to `Telegram → Settings → Chat Automation` and the separate Escalation Bot). Startup **never** calls `set_my_description` / `set_my_short_description` so manual `@BotFather` copy stays intact.
+- **Outbound guarantees:** `TelegramBusinessSender` always passes `business_connection_id=account_id` on every `send_chat_action` and `send_message`, splits bubbles safely to Telegram's **4,096 UTF-16 unit** limit, and never calls profile/story/gift/Star/delete methods.
+- **Required `allowed_updates` (polling AND production webhook setup):**
+  `["message", "business_connection", "business_message", "edited_business_message", "deleted_business_messages"]` (`BUSINESS_ALLOWED_UPDATES`).
+- **Note:** MTProto (`telegram_mtproto.py`) remains optional (higher ban/session risk); prefer **Kifi Auto-Reply** (`business_bot`) for live auto-replies.
+
+### C. App Lifespan Wiring (`LiveMessagePipeline`, `TelegramBusinessBotAdapter`, `OutboundSenderRegistry`)
+
+```python
+from live_adapters import (
+    BUSINESS_ALLOWED_UPDATES,
+    LiveMessagePipeline,
+    MetaGraphSender,
+    OutboundSenderRegistry,
+    SlidingWindowDebouncer,
+    TelegramBusinessBotAdapter,
+    TelegramBusinessSender,
+    WhatsAppCloudSender,
+)
+
+sender_registry = OutboundSenderRegistry()
+sender_registry.register("messenger", MetaGraphSender(platform="messenger", account_resolver=account_resolver))
+sender_registry.register("instagram", MetaGraphSender(platform="instagram", account_resolver=account_resolver))
+sender_registry.register("whatsapp", WhatsAppCloudSender(account_resolver=account_resolver))  # BSUID + phone wa_id
+sender_registry.register("telegram", TelegramBusinessSender())  # Always sends business_connection_id
+
+business_adapter = TelegramBusinessBotAdapter(
+    on_incoming=lambda ev: live_pipeline.handle_incoming(ev),
+    on_link_account=link_business_account,
+    connection_store=business_connection_store,
+    resolve_owner_workspace=resolve_tg_owner_workspace,
+)
+
+live_pipeline = LiveMessagePipeline(
+    account_resolver=account_resolver,
+    dedup_store=dedup_store,
+    control_store=control_store,
+    history_provider=history_provider,
+    debouncer=SlidingWindowDebouncer(),  # Swappable with Moncef's BurstDebouncer
+    sender_registry=sender_registry,
+    rag_bridge=rag_bridge,
+    escalation_bot=escalation_bot,
+    telegram_chat_id_provider=telegram_chat_id_provider,
+    on_escalation_created=save_escalation_context,
+)
+
+# Webhook mode (production default):
+# Register once at deploy time via: uv run python -m scripts.manage_telegram_webhooks --bot both set
+# Expose POST /webhooks/telegram/business -> business_adapter.create_business_webhook_handler(...)
+# On shutdown:
+# await live_pipeline.shutdown()
+# await business_wh.close()  # preserves webhook when TELEGRAM_DELETE_WEBHOOK_ON_SHUTDOWN=false
+```
+
+### D. Closing the Loop: Escalation Bot `Approve` / `Edit Reply` → Original Platform
+
+Inside `TelegramEscalationBot`'s `on_escalation_action(result)` callback, load the persisted `EscalationContext` for `result.escalation_id` and delegate directly to `live_pipeline.handle_escalation_action(result, context)` so human-approved replies reuse the exact same `OutboundSenderRegistry` (including `typing_on`, pacing, Instagram 1,000-byte UTF-8 splitting, and 24-hour window classification).
+
+### E. Frontend Onboarding Specs Endpoint (`backend/live_adapters/onboarding.py`)
+
+Expose `list_onboarding_specs()` (e.g., `GET /api/v1/integrations/onboarding-specs`) so the frontend Connect Channel UI reads one structured source of truth (`platform`, `mode`, `display_name`, `recommended`, `account_requirement`, `setup_steps`, `known_limits`, `note_for_launch`). `list_pre_launch_checklist()` exposes structured compliance items if needed by an admin screen.
+
+> *For business rules, console setup, legal/App Review, secret rotation, and launch cutover steps, see `PRODUCTION_LAUNCH_GUIDE.md`.*
+
+---
+
+## 6. Environment Variables Reference
 
 | Variable | Module | Description |
 |---|---|---|
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` | `auth` | Google OAuth 2.0 credentials |
-| `META_APP_ID` / `META_APP_SECRET` / `META_REDIRECT_URI` | `auth` | Meta OAuth 2.0 credentials |
-| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | `integrations` | Telegram MTProto API credentials |
-| `TELEGRAM_BOT_TOKEN` | `telegram_bot` | Bot API token from `@BotFather` |
-| `TELEGRAM_BOT_USERNAME` | `telegram_bot` | Public bot username (no `@`) for `t.me/<username>?start=<token>` deep links |
-| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` / `REDDIT_REDIRECT_URI` | `integrations` | Reddit OAuth2 app credentials |
-| `REDDIT_USER_AGENT` | `integrations` | Descriptive header (default `web:kifi-app:v1.0.0 (by /u/kifi_dev)`) |
+| `META_APP_ID` / `META_APP_SECRET` / `META_REDIRECT_URI` | `auth` / `live_adapters` | Meta OAuth 2.0 credentials & webhook HMAC-SHA256 secret |
+| `PUBLIC_BASE_URL` | `live_adapters` | Public HTTPS base URL (`ngrok` in local dev, API domain in prod) |
+| `META_MESSENGER_WEBHOOK_URL` / `META_INSTAGRAM_WEBHOOK_URL` / `META_WHATSAPP_WEBHOOK_URL` | `live_adapters` | Copy-paste URLs for Meta's 3 webhook panels (auto-derived from `PUBLIC_BASE_URL` when blank) |
+| `META_WEBHOOK_VERIFY_TOKEN` | `live_adapters` | Shared secret verified on all 3 `GET /webhooks/meta/{platform}` challenges |
+| `META_MESSENGER_VERIFY_TOKEN` / `META_INSTAGRAM_VERIFY_TOKEN` / `META_WHATSAPP_VERIFY_TOKEN` | `live_adapters` | Optional per-product verify token overrides (fall back to `META_WEBHOOK_VERIFY_TOKEN`) |
+| `META_GRAPH_API_VERSION` | `live_adapters` | Meta Graph API version prefix (default `v27.0`) |
+| `META_IG_GRAPH_BASE_URL` | `live_adapters` | Instagram Login Graph base URL (default `https://graph.instagram.com`) |
+| `META_FB_GRAPH_BASE_URL` | `live_adapters` | Messenger / Page-linked IG Graph base URL (default `https://graph.facebook.com`) |
+| `WHATSAPP_CLOUD_API_BASE_URL` | `live_adapters` | WhatsApp Cloud API base URL (default `https://graph.facebook.com`) |
+| `WHATSAPP_TEST_PHONE_NUMBER_ID` / `WHATSAPP_TEST_ACCESS_TOKEN` | `live_adapters` | Optional local WhatsApp Cloud API test helpers (leave blank in shared envs) |
+| `LIVE_DEBOUNCE_SECONDS` | `live_adapters` | Sliding debounce window in seconds (default `3.0`) |
+| `LIVE_TYPING_DELAY_MIN_S` / `LIVE_TYPING_DELAY_MAX_S` | `live_adapters` | Inter-bubble typing delay bounds in seconds (default `0.4` / `1.2`) |
+| `LIVE_MAX_BURST_MESSAGES` | `live_adapters` | Maximum messages merged per burst flush (default `10`) |
+| `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | `integrations` / `live_adapters` | Telegram MTProto API credentials (optional fallback) |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_BOT_USERNAME` | `telegram_bot` | Escalation & 3-level auto-reply control bot |
+| `TELEGRAM_BUSINESS_BOT_TOKEN` / `TELEGRAM_BUSINESS_BOT_USERNAME` | `live_adapters` | Central **Kifi Auto-Reply** bot (separate from `TELEGRAM_BOT_TOKEN`) |
+| `TELEGRAM_TRANSPORT` | `telegram_bot` / `live_adapters` | `webhook` (production default) or `polling` (local CLI scripts only) |
+| `TELEGRAM_WEBHOOK_SECRET` / `TELEGRAM_BUSINESS_WEBHOOK_SECRET` | `telegram_bot` / `live_adapters` | Separate 1–256 char `[A-Za-z0-9_-]` secrets for `X-Telegram-Bot-Api-Secret-Token` |
+| `TELEGRAM_ESCALATION_WEBHOOK_URL` / `TELEGRAM_BUSINESS_WEBHOOK_URL` | `telegram_bot` / `live_adapters` | Full HTTPS webhook URLs (auto-derived from `PUBLIC_BASE_URL` when blank) |
+| `TELEGRAM_WEBHOOK_MAX_CONNECTIONS` | `telegram_bot` / `live_adapters` | Max simultaneous webhook connections (1–100, default `40`) |
+| `TELEGRAM_DROP_PENDING_UPDATES` | `telegram_bot` / `live_adapters` | Drop queued updates on `set_webhook` (default `false`) |
+| `TELEGRAM_DELETE_WEBHOOK_ON_SHUTDOWN` | `telegram_bot` / `live_adapters` | Delete webhook during `close()` (keep `false` in prod) |
 | `RAG_WS_URL` | `rag_bridge` | RAG WebSocket URL (default `ws://localhost:8001/ws/inference`) |
 | `RAG_WS_API_KEY` | `rag_bridge` | Shared bearer token for `/ws/inference` handshake |

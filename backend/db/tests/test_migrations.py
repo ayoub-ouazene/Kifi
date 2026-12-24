@@ -29,6 +29,7 @@ def _make_alembic_config(db_path: Path) -> Config:
         str(Path(__file__).resolve().parent.parent / "migrations"),
     )
     os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{db_path}"
+    os.environ["DATABASE_MIGRATION_URL"] = f"sqlite+aiosqlite:///{db_path}"
     return cfg
 
 
@@ -36,6 +37,7 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     """Upgrade to head, check zero drift, downgrade -1, re-upgrade, downgrade base."""
     db_file = tmp_path / "test_mig.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file}")
+    monkeypatch.setenv("DATABASE_MIGRATION_URL", f"sqlite+aiosqlite:///{db_file}")
 
     cfg = _make_alembic_config(db_file)
 
@@ -52,6 +54,13 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
         "accounts",
         "data_warehouse",
         "social_connections",
+        "telegram_link_tokens",
+        "escalations",
+        "platform_auto_reply_settings",
+        "contact_auto_reply_settings",
+        "business_connections",
+        "processed_webhook_events",
+        "processed_telegram_updates",
         "alembic_version",
     } <= tables_head
     assert "workspaces" not in tables_head
@@ -60,7 +69,25 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     # 2. Verify Alembic detects zero schema drift against Base.metadata.
     command.check(cfg)
 
-    # 3. Downgrade one revision (drops social_connections, keeps data_warehouse).
+    # 3. Downgrade one revision (drops bot/adapter/dedup tables, keeps social_connections).
+    command.downgrade(cfg, "-1")
+
+    sync_engine = create_engine(f"sqlite:///{db_file}")
+    tables_rev4 = set(inspect(sync_engine).get_table_names())
+    sync_engine.dispose()
+
+    assert {
+        "users",
+        "personas",
+        "accounts",
+        "data_warehouse",
+        "social_connections",
+    } <= tables_rev4
+    assert "escalations" not in tables_rev4
+    assert "business_connections" not in tables_rev4
+    assert "processed_telegram_updates" not in tables_rev4
+
+    # 4. Downgrade one more revision (drops social_connections, keeps data_warehouse).
     command.downgrade(cfg, "-1")
 
     sync_engine = create_engine(f"sqlite:///{db_file}")

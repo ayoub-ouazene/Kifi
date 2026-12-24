@@ -1,6 +1,13 @@
 # Database Engineer Integration Guide (Mouatez)
 
-> Living reference for PostgreSQL / SQLAlchemy models, account linking, encrypted social credentials, and the cleaned `data_warehouse` flow across `auth/`, `integrations/`, and `rag_bridge/`. Keep appending schema revisions here as sprints progress.
+> **⚠️ PERMANENT CHANGE — REDDIT REMOVED:** Reddit has been permanently dropped from Kifi. Active live platforms are strictly **`telegram`**, **`instagram`**, **`messenger`**, and **`whatsapp`**.
+>
+> **DB / Ingestion cleanup list (coordinate with Chouaib's `app/` removal PR):**
+> - `backend/db/models.py` (lines 7, 78, 85, 109, 113, 348, 484, 487: remove `reddit` from `SourcePlatform` / `SocialProvider` enums and docstrings via a new Alembic migration — do **not** rewrite old applied migrations unless resetting dev DB).
+> - `backend/db/migrations/versions/` (`a1b2c3d4e5f6`, `6db3ce4499b5`, `d1e2f3a4b5c6`: historical migrations referencing `reddit` enum value).
+> - `backend/ingestion/zip_parser/models.py` (line 20: remove `reddit` from docstring).
+
+> Living reference for PostgreSQL / SQLAlchemy models, account linking, encrypted social credentials, and the cleaned `data_warehouse` flow across `auth/`, `integrations/`, `telegram_bot/`, `live_adapters/`, and `rag_bridge/`. Keep appending schema revisions here as sprints progress.
 
 ---
 
@@ -8,15 +15,15 @@
 
 1. **PostgreSQL schema hierarchy (`backend/db/models.py`):**
    `users` -> `personas` -> `accounts` -> `data_warehouse` (`Message` model), all using `ON DELETE CASCADE` for Account Purge.
-2. **Message Ingestion Flow (All Sources: ZIP, Telegram, Reddit):**
-   - Extract raw messages (from `ingestion/zip_parser`, `integrations/telegram`, or `integrations/reddit`).
+2. **Message Ingestion Flow (All Active Sources: ZIP, Telegram):**
+   - Extract raw messages (from `ingestion/zip_parser` or `integrations/telegram`).
    - Run `clean_messages()` (`knowledge_pipeline/steps/clean.py`) **first**.
    - Store the **cleaned** messages in PostgreSQL **`data_warehouse`** with `is_selected` (`bool`).
    - Display cleaned conversations to the user so they choose which conversations to include (`is_selected = True`).
    - Push only the user-selected conversations from `data_warehouse` into the **RAG pipeline** (chunking -> embedding -> Qdrant/Milvus).
 3. **Credential Storage Policy:**
-   - **Never store persistent Telegram `StringSession` or Reddit OAuth tokens in Redis.** Redis is strictly for short-lived OTP challenges (`tg:challenge:*`) and CSRF state (`reddit:state:*`).
-   - Persist encrypted Telegram `StringSession` and encrypted Reddit `access_token` / `refresh_token` in **PostgreSQL** (`accounts` or a dedicated `social_connections` table).
+   - **Never store persistent Telegram `StringSession` in Redis.** Redis is strictly for short-lived OTP challenges (`tg:challenge:*`) and temporary link tokens.
+   - Persist encrypted Telegram `StringSession` (optional MTProto fallback) in **PostgreSQL** (`accounts` or `social_connections`).
 
 ---
 
@@ -140,7 +147,7 @@ CREATE TABLE escalations (
     workspace_id          UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     persona_id            UUID REFERENCES personas(id) ON DELETE SET NULL,
     owner_chat_id         BIGINT NOT NULL,                  -- ownership guard on taps & Edit FSM
-    platform              VARCHAR(32) NOT NULL,             -- 'telegram' | 'messenger' | 'reddit'
+    platform              VARCHAR(32) NOT NULL,             -- 'telegram' | 'instagram' | 'messenger'
     contact_id            VARCHAR(255) NOT NULL,
     contact_name          VARCHAR(255) NOT NULL,
     reason                TEXT NOT NULL,
@@ -176,7 +183,7 @@ Matches `AutoReplyControlStore` and `resolve_effective_status()` in `backend/tel
 ```sql
 CREATE TABLE platform_auto_reply_settings (
     workspace_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    platform      VARCHAR(32) NOT NULL,   -- 'telegram' | 'instagram' | 'messenger' | 'reddit' | 'whatsapp'
+    platform      VARCHAR(32) NOT NULL,   -- 'telegram' | 'instagram' | 'messenger'
     is_paused     BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, platform)
@@ -203,3 +210,101 @@ CREATE TABLE contact_auto_reply_settings (
 - **Strict precedence (evaluated read-only via `resolve_effective_status`):** `global_paused` → `platform_paused[platform]` → contact `status` (`paused_manual` or future `paused_until`; expired `paused_until` evaluates as `active`).
 - **Cascade delete:** All three scopes cascade cleanly when a row in `users` is purged.
 - Set contact `status = 'paused_manual'` on `Take Over` or `Stop Auto-Reply`, and `'active'` on `Continue Auto-Reply` or `/paused` resume (clearing `paused_until = NULL`).
+
+---
+
+## 5. Live Social Connectors Persistence Contracts (`backend/live_adapters/`)
+
+To replace the in-memory defaults inside `backend/live_adapters/interfaces.py`, provide these four DB/Redis-backed contracts:
+
+### A. `AccountResolver` & `business_connections` (Telegram **Kifi Auto-Reply** / Secretary Mode)
+
+```sql
+CREATE TABLE business_connections (
+    business_connection_id VARCHAR(255) PRIMARY KEY,
+    workspace_id           UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    owner_user_id          BIGINT NOT NULL,
+    user_chat_id           BIGINT NOT NULL,
+    is_enabled             BOOLEAN NOT NULL DEFAULT TRUE,
+    can_reply              BOOLEAN NOT NULL DEFAULT FALSE,
+    rights                 JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_business_connections_workspace_id
+    ON business_connections (workspace_id);
+CREATE INDEX ix_business_connections_user_chat_id
+    ON business_connections (user_chat_id);
+```
+
+- **Bot API 9.0+ mapping:** `can_reply` is populated from `BusinessConnection.rights.can_reply` first (only falling back to deprecated top-level `BusinessConnection.can_reply` when `rights` is `None`). Persist the full `rights` JSONB so `/status` can warn users if extra sensitive permissions beyond **Reply to Messages** are enabled.
+- Implement `get_connection_by_user_chat_id(user_chat_id: int) -> BusinessConnectionRecord | None` alongside `upsert_connection` and `get_connection` so `/status` can report `Chat Automation` state without scanning the table.
+
+- `resolve_account(platform, account_id) -> (workspace_id, persona_id) | None`: maps connected Meta Page ID / IG Business ID / **WhatsApp `phone_number_id`** / Telegram `business_connection_id` or account ID to the owning Kifi tenant and active persona.
+- `get_outbound_token(workspace_id, platform, account_id) -> str | None`: returns the decrypted Meta Page/IG/WhatsApp System User access token (or Telethon `StringSession` from `social_connections` for optional MTProto fallback).
+- Store `meta_auth_mode` (`'instagram_login'` | `'facebook_page'`) on connected Meta accounts so `MetaGraphSender` selects `graph.instagram.com` vs. `graph.facebook.com/{version}` accurately.
+- **WhatsApp BSUID contacts (2026 requirement):** On `contacts` / `contact_auto_reply_settings` for `platform = 'whatsapp'`, store **BSUID (`user_id` / `from_user_id`, e.g., `US.13491208655302741918`) as the primary `contact_id`** whenever present, alongside a **nullable `wa_id` (phone number) column** because username-adopted WhatsApp users omit `from` / `wa_id` from webhooks. On outbound replies, `WhatsAppCloudSender` sends `{"recipient": bsuid}` for BSUIDs and `{"to": wa_id}` for phone numbers.
+
+### B. `DeduplicationStore` (`processed_webhook_events`)
+
+Prevents duplicate replies when Meta retries webhooks:
+
+```sql
+CREATE TABLE processed_webhook_events (
+    platform    VARCHAR(32) NOT NULL,
+    account_id  VARCHAR(255) NOT NULL,
+    message_id  VARCHAR(255) NOT NULL,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (platform, account_id, message_id)
+);
+CREATE INDEX ix_processed_webhook_events_expires_at
+    ON processed_webhook_events (expires_at);
+```
+
+- Insert with `ON CONFLICT DO NOTHING RETURNING 1` (returns `True` if newly inserted, `False` if duplicate). Run periodic cleanup deleting rows where `expires_at <= now()` (or back this with Redis `SET key 1 NX EX 3600`).
+
+### C. `ConversationHistoryProvider` Query Contract
+- `get_recent_history(key: ContactKey, limit: int = 20) -> list[dict]`
+- Return the **last `limit` messages ordered chronologically (oldest → newest)** as:
+  `{"sender": str, "text": str, "timestamp": "<ISO-8601 UTC string>"}`.
+
+### D. `escalation_context` Fields on `escalations`
+Ensure the `escalations` table stores:
+- `workspace_id`, `platform` (`'telegram' | 'instagram' | 'messenger' | 'whatsapp'`), `account_id`, `contact_id`, `suggested_draft`
+So that even after a backend restart, Telegram **`Approve`** / **`Edit Reply`** callbacks can reconstruct `EscalationContext` and deliver the reply back through the exact connected Page/IG/WhatsApp/Telegram account via `OutboundSenderRegistry`.
+
+### E. `processed_telegram_updates` (Backing `TelegramUpdateDedupStore`)
+
+Prevents duplicate Telegram webhook processing across retries and concurrent `max_connections` deliveries (`update_id` values can jump after inactivity, so store exact integer keys — never contiguous ranges):
+
+```sql
+CREATE TABLE processed_telegram_updates (
+    bot_name    VARCHAR(32) NOT NULL,  -- 'escalation' | 'business'
+    update_id   BIGINT NOT NULL,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (bot_name, update_id)
+);
+CREATE INDEX ix_processed_telegram_updates_expires_at
+    ON processed_telegram_updates (expires_at);
+```
+
+- Insert atomically via `ON CONFLICT DO NOTHING RETURNING 1` (`True` = new, `False` = duplicate). Clean up rows where `expires_at <= now()` periodically (or back with Redis `SET tg:upd:{bot_name}:{update_id} 1 NX EX 86400`).
+
+### F. In-Memory Member 3 Stores to Replace Before Multi-Replica / Serverless Hosting
+
+| Current In-Memory Default | Replace With | Purpose |
+|---|---|---|
+| `MemoryStorage` (Escalation Edit FSM) | Redis `RedisStorage` | Survives restarts & shared across replicas |
+| `ControlCallbackRefs` (`callback_data` short ref map) | Redis / DB table | Keeps inline control buttons working after restarts |
+| `InMemoryEscalationStateStore` & per-ID `asyncio.Lock` | PostgreSQL conditional `UPDATE` + Redis lock | One-time `Approve` / `Edit` / `Take Over` idempotency |
+| `escalation_context` / contact locks | PostgreSQL (`escalations`) + Redis lock | Routes human replies after restart / prevents races |
+| `SlidingWindowDebouncer` timers | Redis / queue-backed delayed flush | Preserves burst merging when horizontally scaled |
+| `InMemoryTelegramUpdateDedupStore` | `processed_telegram_updates` / Redis `NX EX` | Deduplicates webhook retries per `(bot_name, update_id)` |
+
+### G. User Data Deletion Cleanup Contract
+When deleting a user account or handling a Meta Data Deletion Request Callback, purge/anonymize tenant rows transactionally (`ON DELETE CASCADE` on `users.id` or explicit delete by `platform` + external ID) and return `{"url": "<status_url>", "confirmation_code": "<code>"}`:
+- `users`, `personas`, `accounts`, `social_connections`, `business_connections`
+- `data_warehouse` messages & selected conversation rows (+ trigger Vector DB deletion for `user_id` / `persona_id`)
+- `platform_auto_reply_settings`, `contact_auto_reply_settings`, `escalations`, `telegram_link_tokens`
+- Scoped `processed_webhook_events` rows (and revoke upstream tokens where supported).
+
+> *For production retention, legal compliance, and data-deletion launch checklists, see `PRODUCTION_LAUNCH_GUIDE.md`.*

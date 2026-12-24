@@ -20,7 +20,6 @@ DEFAULT_PLATFORMS: tuple[str, ...] = (
     "telegram",
     "instagram",
     "messenger",
-    "reddit",
     "whatsapp",
 )
 
@@ -29,7 +28,6 @@ _PLATFORM_DISPLAY_NAMES: dict[str, str] = {
     "instagram": "Instagram",
     "messenger": "Messenger",
     "facebook": "Facebook",
-    "reddit": "Reddit",
     "whatsapp": "WhatsApp",
 }
 
@@ -443,7 +441,7 @@ def build_demo_auto_reply_store(
             display_name="Nadir",
             status="active",
         ),
-        # Instagram, Messenger, Reddit, WhatsApp.
+        # Instagram, Messenger.
         ContactRecord(
             workspace_id=workspace_id,
             platform="instagram",
@@ -457,20 +455,6 @@ def build_demo_auto_reply_store(
             platform="messenger",
             contact_id="msgr_psid_99887766554433221100998877665544",
             display_name="Tarek",
-            status="active",
-        ),
-        ContactRecord(
-            workspace_id=workspace_id,
-            platform="reddit",
-            contact_id="t2_abc123reddit",
-            display_name="u/dz_builder",
-            status="active",
-        ),
-        ContactRecord(
-            workspace_id=workspace_id,
-            platform="whatsapp",
-            contact_id="213550123456@s.whatsapp.net",
-            display_name="Salim",
             status="active",
         ),
     ]

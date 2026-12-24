@@ -59,6 +59,12 @@ from .state import (
     EscalationStateStore,
     InMemoryEscalationStateStore,
 )
+from .webhook import (
+    TelegramUpdateDedupStore,
+    TelegramWebhookHandler,
+    register_webhook,
+    remove_webhook,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1618,9 +1624,90 @@ class TelegramEscalationBot:
         except TelegramAPIError as exc:
             logger.warning("Could not register bot commands: %s", exc)
 
-    async def start_polling(self) -> None:
-        """Register bot commands and start long-polling Telegram for updates."""
+    def resolve_allowed_updates(self) -> list[str]:
+        """Derive ``allowed_updates`` strictly from registered router handlers."""
+        return list(self._dispatcher.resolve_used_update_types())
+
+    def create_escalation_webhook_handler(
+        self,
+        *,
+        secret_token: str | None = None,
+        dedup_store: TelegramUpdateDedupStore | None = None,
+        delete_webhook_on_shutdown: bool | None = None,
+    ) -> TelegramWebhookHandler:
+        """Build a :class:`TelegramWebhookHandler` reusing this bot's dispatcher."""
         bot = self._get_or_create_bot()
+        resolved_secret = (
+            secret_token if secret_token is not None else settings.webhook_secret
+        )
+        resolved_delete = (
+            delete_webhook_on_shutdown
+            if delete_webhook_on_shutdown is not None
+            else settings.delete_webhook_on_shutdown
+        )
+        return TelegramWebhookHandler(
+            bot_name="escalation",
+            bot=bot,
+            dispatcher=self._dispatcher,
+            secret_token=resolved_secret or "",
+            allowed_updates=self.resolve_allowed_updates(),
+            dedup_store=dedup_store,
+            delete_webhook_on_shutdown=resolved_delete,
+        )
+
+    async def register_escalation_webhook(
+        self,
+        *,
+        url: str | None = None,
+        secret_token: str | None = None,
+        max_connections: int | None = None,
+        drop_pending_updates: bool | None = None,
+        register_commands: bool = False,
+    ) -> dict[str, object]:
+        """Register the Escalation Bot webhook using ``resolve_allowed_updates()``."""
+        bot = self._get_or_create_bot()
+        result = await register_webhook(
+            bot,
+            url if url is not None else (settings.webhook_url or ""),
+            secret_token
+            if secret_token is not None
+            else (settings.webhook_secret or ""),
+            self.resolve_allowed_updates(),
+            max_connections=(
+                max_connections
+                if max_connections is not None
+                else settings.webhook_max_connections
+            ),
+            drop_pending_updates=(
+                drop_pending_updates
+                if drop_pending_updates is not None
+                else settings.drop_pending_updates
+            ),
+        )
+        if register_commands:
+            await self.register_bot_commands()
+        return result
+
+    async def remove_escalation_webhook(
+        self,
+        *,
+        drop_pending_updates: bool = False,
+    ) -> bool:
+        """Delete the Escalation Bot webhook (e.g., before local polling)."""
+        bot = self._get_or_create_bot()
+        return await remove_webhook(bot, drop_pending_updates=drop_pending_updates)
+
+    async def start_polling(self, *, delete_webhook_first: bool = False) -> None:
+        """Register bot commands and start long-polling (local-dev/CLI only).
+
+        Production defaults to webhook transport via
+        :meth:`create_escalation_webhook_handler`. Pass
+        ``delete_webhook_first=True`` only when explicitly switching a bot
+        back from webhook mode to local polling.
+        """
+        bot = self._get_or_create_bot()
+        if delete_webhook_first:
+            await remove_webhook(bot, drop_pending_updates=False)
         await self.register_bot_commands()
         await self._dispatcher.start_polling(bot)
 

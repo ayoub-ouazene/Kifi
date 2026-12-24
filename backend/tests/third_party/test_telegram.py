@@ -5,7 +5,10 @@ import pytest
 from telethon.errors import (
     FloodWaitError,
     PasswordHashInvalidError,
+    PhoneCodeExpiredError,
     PhoneCodeInvalidError,
+    PhoneNumberInvalidError,
+    RPCError,
     SessionPasswordNeededError,
 )
 
@@ -406,3 +409,125 @@ async def test_open_client_disconnects_on_exit(monkeypatch, telegram_env):
         assert fake.disconnected is False
 
     assert fake.disconnected is True
+
+
+def test_non_integer_telegram_api_id_raises(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_API_ID", "not-an-int")
+    monkeypatch.setenv("TELEGRAM_API_HASH", "test-hash")
+    with pytest.raises(IntegrationConfigError):
+        telegram._resolve_credentials()
+
+
+@pytest.mark.asyncio
+async def test_telegram_error_branches_and_unauthorized_paths(
+    monkeypatch, telegram_env
+):
+    rpc_err = RPCError(request=None, message="boom")
+    flood_err = FloodWaitError(request=None, capture=7)
+
+    # send_code error branches
+    for exc, expected in (
+        (PhoneNumberInvalidError(request=None), TelegramAuthError),
+        (flood_err, TelegramRateLimitError),
+        (rpc_err, TelegramIntegrationError),
+    ):
+        fake = FakeTelegramClient()
+        fake.send_code_exc = exc
+        monkeypatch.setattr(
+            telegram.TelegramBridge, "_create_client", lambda self, s=None, c=fake: c
+        )
+        with pytest.raises(expected):
+            await telegram.send_telegram_code("+213550000000")
+        assert fake.disconnected is True
+
+    # resend_code error branches
+    for exc, expected in (
+        (PhoneCodeExpiredError(request=None), TelegramAuthError),
+        (flood_err, TelegramRateLimitError),
+        (rpc_err, TelegramIntegrationError),
+    ):
+
+        class _ResendFailClient(FakeTelegramClient):
+            async def __call__(self, request, _e=exc):
+                raise _e
+
+        fake = _ResendFailClient()
+        monkeypatch.setattr(
+            telegram.TelegramBridge, "_create_client", lambda self, s=None, c=fake: c
+        )
+        with pytest.raises(expected):
+            await telegram.resend_telegram_code("+213550000000", "h", "s")
+        assert fake.disconnected is True
+
+    # cancel_code RPC error
+    class _CancelFailClient(FakeTelegramClient):
+        async def __call__(self, request):
+            raise rpc_err
+
+    fake_cancel = _CancelFailClient()
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake_cancel
+    )
+    with pytest.raises(TelegramIntegrationError):
+        await telegram.cancel_telegram_code("+213550000000", "h", "s")
+    assert fake_cancel.disconnected is True
+
+    # verify_code & verify_2fa flood/RPC errors
+    for exc, expected in (
+        (flood_err, TelegramRateLimitError),
+        (rpc_err, TelegramIntegrationError),
+    ):
+        fake = FakeTelegramClient()
+        fake.sign_in_exc = exc
+        monkeypatch.setattr(
+            telegram.TelegramBridge, "_create_client", lambda self, s=None, c=fake: c
+        )
+        with pytest.raises(expected):
+            await telegram.verify_telegram_code("+213550000000", "123", "h", "s")
+        assert fake.disconnected is True
+
+        fake2 = FakeTelegramClient()
+        fake2.sign_in_exc = exc
+        monkeypatch.setattr(
+            telegram.TelegramBridge, "_create_client", lambda self, s=None, c=fake2: c
+        )
+        with pytest.raises(expected):
+            await telegram.verify_telegram_2fa("pw", "s")
+        assert fake2.disconnected is True
+
+    # list_dialogs unauthorized, flood, and RPC errors
+    fake_unauth = FakeTelegramClient()
+    fake_unauth.authorized = False
+    monkeypatch.setattr(
+        telegram.TelegramBridge, "_create_client", lambda self, s=None: fake_unauth
+    )
+    with pytest.raises(TelegramAuthError):
+        await telegram.list_telegram_dialogs("s")
+    with pytest.raises(TelegramAuthError):
+        await telegram.fetch_telegram_history("s", chat_id=1)
+    assert fake_unauth.disconnected is True
+
+    for exc, expected in (
+        (flood_err, TelegramRateLimitError),
+        (rpc_err, TelegramIntegrationError),
+    ):
+        fake = FakeTelegramClient()
+        fake.dialogs_exc = exc
+        monkeypatch.setattr(
+            telegram.TelegramBridge, "_create_client", lambda self, s=None, c=fake: c
+        )
+        with pytest.raises(expected):
+            await telegram.list_telegram_dialogs("s")
+        assert fake.disconnected is True
+
+    # _normalize_message fallback to .message when raw_text is None
+    msg = SimpleNamespace(
+        id=99, raw_text=None, message="Fallback msg", sender_id=1, out=False, date=None
+    )
+    assert telegram.TelegramBridge._normalize_message(msg) == {
+        "id": 99,
+        "sender_id": 1,
+        "is_me": False,
+        "text": "Fallback msg",
+        "timestamp": None,
+    }

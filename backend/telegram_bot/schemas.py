@@ -17,8 +17,8 @@ class EscalationAlert(BaseModel):
         escalation_id: Unique identifier for the escalation event (UUID recommended).
         workspace_id: Owning workspace or user identifier.
         telegram_chat_id: Recipient's Telegram chat ID.
-        platform: Source social platform (e.g., ``"telegram"``, ``"messenger"``,
-            ``"reddit"``).
+        platform: Source social platform (``"telegram"``, ``"instagram"``,
+            ``"messenger"``, or ``"whatsapp"``).
         contact_name: Display name or handle of the external contact.
         contact_id: Platform-specific identifier for the external contact.
         incoming_messages: Latest incoming message(s) that triggered escalation.
@@ -36,7 +36,7 @@ class EscalationAlert(BaseModel):
     telegram_chat_id: int = Field(description="Recipient Telegram chat ID.")
     platform: str = Field(
         min_length=1,
-        description="Source platform (e.g. telegram, messenger, reddit).",
+        description="Source platform (telegram, instagram, messenger, whatsapp).",
     )
     contact_name: str = Field(
         min_length=1, description="External contact display name."
@@ -117,7 +117,8 @@ class AutoReplyDecision(BaseModel):
     Attributes:
         escalation_id: Originating escalation identifier.
         workspace_id: Owning workspace or user identifier.
-        platform: Source platform (e.g., ``"telegram"``, ``"messenger"``, ``"reddit"``).
+        platform: Source platform (``"telegram"``, ``"instagram"``,
+            ``"messenger"``, or ``"whatsapp"``).
         contact_id: Platform-specific identifier for the contact.
         keep_auto_reply: ``True`` to continue auto-replying; ``False`` to pause.
         acted_by_chat_id: Telegram chat ID of the user who made the choice.
