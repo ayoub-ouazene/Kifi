@@ -1,13 +1,14 @@
 """Async SQLAlchemy engine and session factory for the Kifi database.
 
-Reads ``DATABASE_URL`` from the environment (via ``.env`` if present).
-The default value falls back to an in-process SQLite database so that the
-module can be imported in test environments without a running PostgreSQL
-instance.
+Reads ``DATABASE_POOLING_URL`` (falling back to ``DATABASE_URL`` for local
+dev/tests) from the environment (via ``.env`` if present). Automatically sets
+``statement_cache_size=0`` for Neon/PgBouncer pooled ``asyncpg`` URLs.
 """
 
 import os
 from collections.abc import AsyncGenerator
+from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import (
@@ -16,20 +17,28 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+_BACKEND_ENV = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(_BACKEND_ENV)
 load_dotenv()
 
 #: Connection URL consumed by :func:`create_async_engine`.
-#: Use ``postgresql+asyncpg://user:pass@host/dbname`` in production and
-#: ``sqlite+aiosqlite:///./local.db`` (or ``:memory:``) for local dev/tests.
-DATABASE_URL: str = os.environ.get(
-    "DATABASE_URL",
-    "sqlite+aiosqlite:///:memory:",
+#: Uses ``DATABASE_POOLING_URL`` (Neon ``-pooler`` host) first, falling back to
+#: ``DATABASE_URL``, then in-memory SQLite for test imports without a DB server.
+DATABASE_URL: str = (
+    os.environ.get("DATABASE_POOLING_URL")
+    or os.environ.get("DATABASE_URL")
+    or "sqlite+aiosqlite:///:memory:"
 )
+
+_connect_args: dict[str, Any] = {}
+if DATABASE_URL.startswith("postgresql+asyncpg://") and "-pooler" in DATABASE_URL:
+    _connect_args["statement_cache_size"] = 0
 
 engine = create_async_engine(
     DATABASE_URL,
     echo=False,
     future=True,
+    connect_args=_connect_args,
 )
 
 #: Pre-configured session factory.  Call ``async with AsyncSessionLocal() as
@@ -43,9 +52,6 @@ AsyncSessionLocal: async_sessionmaker[AsyncSession] = async_sessionmaker(
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     """Yield an open ``AsyncSession`` for use as a FastAPI dependency.
-
-    The session is committed and closed automatically when the dependency
-    exits.  Roll-back on exception is handled by the caller.
 
     Yields:
         An open :class:`~sqlalchemy.ext.asyncio.AsyncSession`.

@@ -108,7 +108,11 @@ def get_settings() -> Settings:
         allowed = (frontend_url, "http://localhost:8000")
 
     return Settings(
-        database_url=os.getenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:"),
+        database_url=(
+            os.getenv("DATABASE_POOLING_URL")
+            or os.getenv("DATABASE_URL")
+            or "sqlite+aiosqlite:///:memory:"
+        ),
         redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
         jwt_secret_key=os.getenv("JWT_SECRET_KEY", "").strip(),
         jwt_algorithm=jwt_algorithm,

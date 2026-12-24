@@ -20,10 +20,13 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -31,7 +34,10 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
+    true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -191,6 +197,20 @@ class User(Base):
         nullable=False,
         default=True,
     )
+    telegram_chat_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        nullable=True,
+    )
+    telegram_username: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+    global_auto_reply_paused: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -219,6 +239,7 @@ class User(Base):
     __table_args__ = (
         Index("ix_users_email", "email"),
         Index("ix_users_auth_provider", "auth_provider"),
+        Index("ix_users_telegram_chat_id", "telegram_chat_id", unique=True),
     )
 
     def __repr__(self) -> str:
@@ -580,3 +601,265 @@ class SocialConnection(Base):
             f"<SocialConnection id={self.id} user_id={self.user_id}"
             f" provider={self.provider} status={self.status}>"
         )
+
+
+class TelegramLinkToken(Base):
+    """Short-lived one-time deep-link token for ``/start <token>`` binding."""
+
+    __tablename__ = "telegram_link_tokens"
+
+    token: Mapped[str] = mapped_column(String(128), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+    )
+
+    __table_args__ = (
+        Index("ix_telegram_link_tokens_user_id", "user_id"),
+        Index("ix_telegram_link_tokens_expires_at", "expires_at"),
+    )
+
+
+class Escalation(Base):
+    """Persistent human-in-the-loop escalation record and reply routing context."""
+
+    __tablename__ = "escalations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    persona_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("personas.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    owner_chat_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        nullable=False,
+    )
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    account_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    contact_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    contact_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    suggested_draft: Mapped[str | None] = mapped_column(Text, nullable=True)
+    alert_chat_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        nullable=True,
+    )
+    alert_message_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        nullable=True,
+    )
+    alert_html_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+    )
+    resolved_action: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    custom_reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auto_reply_message_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        nullable=True,
+    )
+    auto_reply_decided: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    auto_reply_keep: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "confidence >= 0 AND confidence <= 1",
+            name="ck_escalations_confidence_range",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'editing', 'resolved')",
+            name="ck_escalations_status",
+        ),
+        CheckConstraint(
+            "resolved_action IN ('approve', 'edit', 'take_over')",
+            name="ck_escalations_resolved_action",
+        ),
+        Index("ix_escalations_workspace_status", "workspace_id", "status"),
+        Index("ix_escalations_owner_chat_id", "owner_chat_id"),
+    )
+
+
+class PlatformAutoReplySetting(Base):
+    """Per-platform non-destructive auto-reply pause flag."""
+
+    __tablename__ = "platform_auto_reply_settings"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    platform: Mapped[str] = mapped_column(String(32), primary_key=True)
+    is_paused: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+        onupdate=_now,
+    )
+
+
+class ContactAutoReplySetting(Base):
+    """Per-contact-on-platform auto-reply state (stores WhatsApp BSUID in ``contact_id``)."""
+
+    __tablename__ = "contact_auto_reply_settings"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    platform: Mapped[str] = mapped_column(String(32), primary_key=True)
+    contact_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    wa_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    handle: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="active",
+        server_default="active",
+    )
+    paused_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+        onupdate=_now,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active', 'paused_manual', 'paused_until')",
+            name="ck_contact_auto_reply_status",
+        ),
+    )
+
+
+class BusinessConnection(Base):
+    """Telegram Auto-Reply Bot (Secretary Mode) ``business_connection`` record."""
+
+    __tablename__ = "business_connections"
+
+    business_connection_id: Mapped[str] = mapped_column(
+        String(255),
+        primary_key=True,
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    owner_user_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        nullable=False,
+    )
+    user_chat_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        nullable=False,
+    )
+    is_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
+    can_reply: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    rights: Mapped[dict] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=False,
+        default=dict,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+        onupdate=_now,
+    )
+
+    __table_args__ = (
+        Index("ix_business_connections_workspace_id", "workspace_id"),
+        Index("ix_business_connections_user_chat_id", "user_chat_id"),
+    )
+
+
+class ProcessedWebhookEvent(Base):
+    """Meta webhook retry deduplication table keyed by ``(platform, account_id, message_id)``."""
+
+    __tablename__ = "processed_webhook_events"
+
+    platform: Mapped[str] = mapped_column(String(32), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    message_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+
+    __table_args__ = (Index("ix_processed_webhook_events_expires_at", "expires_at"),)
+
+
+class ProcessedTelegramUpdate(Base):
+    """Telegram webhook retry deduplication table keyed by ``(bot_name, update_id)``."""
+
+    __tablename__ = "processed_telegram_updates"
+
+    bot_name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    update_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+
+    __table_args__ = (Index("ix_processed_telegram_updates_expires_at", "expires_at"),)
