@@ -161,7 +161,8 @@ async def update_persona(
 
     Raises:
         PersonaNotFoundError: If the persona is missing or not owned by *user_id*.
-        InvalidPersonaError: If a new name is blank.
+        InvalidPersonaError: If a new name is blank or a new limit is below
+            the persona's current consumption.
         PersonaAlreadyExistsError: If renaming collides with another persona.
     """
     persona = await get_persona(session, user_id, persona_id)
@@ -199,6 +200,13 @@ async def update_persona(
             continue
         if value is None:
             raise InvalidPersonaError(f"Persona {field} must not be null")
+        if field == "limit_balance":
+            if value < 0:
+                raise InvalidPersonaError("Persona limit_balance must not be negative")
+            if value > 0 and persona.consumption > value:
+                raise InvalidPersonaError(
+                    "Persona limit_balance cannot be lower than current consumption"
+                )
         setattr(persona, field, value)
 
     try:

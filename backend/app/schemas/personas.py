@@ -123,7 +123,9 @@ class PersonaCreateRequest(BaseModel):
         ge=0,
         max_digits=12,
         decimal_places=2,
-        description="Optional spending cap allocated to the persona (DZD).",
+        description=(
+            "Optional hard spending cap for this persona (DZD); 0.00 means uncapped."
+        ),
     )
     behavioral_rules: list[BehavioralRuleCreate | str] = Field(
         default_factory=list,
@@ -176,6 +178,9 @@ class PersonaUpdateRequest(BaseModel):
         ge=0,
         max_digits=12,
         decimal_places=2,
+        description=(
+            "Optional hard spending cap for this persona (DZD); 0.00 means uncapped."
+        ),
     )
     is_active: bool | None = None
 

@@ -60,7 +60,7 @@ class AgentNotReadyError(DeveloperInferenceError):
 
 
 class AgentQuotaExceededError(DeveloperInferenceError):
-    """Raised when a persona's configured spending limit has been reached."""
+    """Raised when a persona's configured hard spending limit has been reached."""
 
 
 class AgentUpstreamError(DeveloperInferenceError):
@@ -227,7 +227,7 @@ async def authorize_persona_access(
         AgentNotFoundError: If the persona does not exist (JWT path).
         AgentForbiddenError: If caller does not own the persona or it/user is inactive.
         AgentNotReadyError: If ``persona.status != PersonaStatus.ready``.
-        AgentQuotaExceededError: If ``persona.limit_balance > 0`` is exhausted.
+        AgentQuotaExceededError: If the persona's hard spending cap is exhausted.
     """
     if not api_key and not jwt_token:
         raise AgentAuthError("Missing authentication token or X-API-Key")

@@ -277,8 +277,9 @@ class Persona(Base):
         name: Human-readable persona label (unique per user).
         description: Optional free-text description of the persona.
         status: Current lifecycle stage of the indexing pipeline.
-        limit_balance: Spending cap allocated to this persona (DZD).
-        consumption: Cumulative metered consumption for this persona (DZD).
+        limit_balance: Hard spending cap for this persona in DZD; 0 means uncapped.
+        consumption: Cumulative metered consumption in DZD; must not exceed
+            ``limit_balance`` when a cap is set.
         api_key_hash: SHA-256 hex digest of the persona's Developer API key.
         is_active: Soft-disable flag for the persona.
         created_at: Row creation timestamp (UTC).

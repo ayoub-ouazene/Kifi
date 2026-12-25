@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select
 
-from db.models import BehavioralRule
+from db.models import BehavioralRule, Persona, PersonaStatus
 
 
 async def _register(client, email: str, password: str = "strong-password-123") -> dict:
@@ -592,3 +592,58 @@ async def test_behavioral_rule_validation_and_error_paths(api_ctx):
         json={"content": "Gone"},
     )
     assert missing_after_delete.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_persona_limit_balance_is_a_hard_cap(api_ctx):
+    client = api_ctx["client"]
+    session_factory = api_ctx["session_factory"]
+
+    alice = await _register(client, "hard-cap@example.com")
+    headers = _auth(alice["access_token"])
+
+    created = await client.post(
+        "/personas",
+        headers=headers,
+        json={"name": "Hard Cap", "limit_balance": "100.00"},
+    )
+    assert created.status_code == 201, created.text
+    persona_id = created.json()["id"]
+
+    # Simulate metered usage of 60.00 DZD and a ready persona.
+    async with session_factory() as session:
+        persona = await session.get(Persona, uuid.UUID(persona_id))
+        assert persona is not None
+        persona.consumption = Decimal("60.00")
+        persona.status = PersonaStatus.ready
+        await session.commit()
+
+    # The limit can never be lowered below already-accrued consumption.
+    too_low = await client.patch(
+        f"/personas/{persona_id}",
+        headers=headers,
+        json={"limit_balance": "50.00"},
+    )
+    assert too_low.status_code == 422
+    assert "consumption" in too_low.json()["detail"].lower()
+
+    fetched = await client.get(f"/personas/{persona_id}", headers=headers)
+    assert fetched.status_code == 200
+    assert Decimal(str(fetched.json()["limit_balance"])) == Decimal("100.00")
+    assert Decimal(str(fetched.json()["consumption"])) == Decimal("60.00")
+
+    # Lowering to exactly the accrued consumption is valid and closes the cap.
+    at_cap = await client.patch(
+        f"/personas/{persona_id}",
+        headers=headers,
+        json={"limit_balance": "60.00"},
+    )
+    assert at_cap.status_code == 200, at_cap.text
+    assert Decimal(str(at_cap.json()["limit_balance"])) == Decimal("60.00")
+
+    blocked = await client.post(
+        f"/api/v1/agents/{persona_id}/generate-reply",
+        headers=headers,
+        json={"message": "hello"},
+    )
+    assert blocked.status_code == 402
