@@ -291,7 +291,13 @@ async def logout(
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    response.delete_cookie("access_token", path="/")
+    response.delete_cookie(
+        "access_token",
+        path="/",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+    )
     return LogoutResponse()
 
 

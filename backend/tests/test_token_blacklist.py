@@ -145,28 +145,37 @@ async def test_blacklist_entry_expires_with_token_ttl(test_env, monkeypatch):
     decoded = decode_access_token_payload(token, settings)
     assert decoded.jti is not None
 
-    assert await is_access_token_revoked(
-        store,
-        token,
-        settings,
-        decoded=decoded,
-    ) is False
+    assert (
+        await is_access_token_revoked(
+            store,
+            token,
+            settings,
+            decoded=decoded,
+        )
+        is False
+    )
 
     await revoke_access_token(store, token, settings)
-    assert await is_access_token_revoked(
-        store,
-        token,
-        settings,
-        decoded=decoded,
-    ) is True
+    assert (
+        await is_access_token_revoked(
+            store,
+            token,
+            settings,
+            decoded=decoded,
+        )
+        is True
+    )
 
     clock[0] += 121.0
-    assert await is_access_token_revoked(
-        store,
-        token,
-        settings,
-        decoded=decoded,
-    ) is False
+    assert (
+        await is_access_token_revoked(
+            store,
+            token,
+            settings,
+            decoded=decoded,
+        )
+        is False
+    )
 
 
 @pytest.mark.asyncio
@@ -188,9 +197,36 @@ async def test_legacy_token_without_jti_uses_hashed_fallback_key(test_env):
     assert decoded.jti is None
 
     await revoke_access_token(store, token, settings)
-    assert await is_access_token_revoked(
-        store,
-        token,
-        settings,
-        decoded=decoded,
-    ) is True
+    assert (
+        await is_access_token_revoked(
+            store,
+            token,
+            settings,
+            decoded=decoded,
+        )
+        is True
+    )
+
+
+@pytest.mark.asyncio
+async def test_logout_clears_cookie_with_matching_security_flags(api_ctx, monkeypatch):
+    client = api_ctx["client"]
+    token = await _register(client, "secure-cookie-logout@example.com")
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+
+    logout = await client.post("/logout", cookies={"access_token": token})
+    assert logout.status_code == 200
+
+    set_cookie_headers = logout.headers.get_list("set-cookie")
+    matching = [
+        header
+        for header in set_cookie_headers
+        if header.lower().startswith("access_token=")
+    ]
+    assert matching, set_cookie_headers
+    cookie_header = matching[0].lower()
+    assert "max-age=0" in cookie_header
+    assert "path=/" in cookie_header
+    assert "httponly" in cookie_header
+    assert "secure" in cookie_header
+    assert "samesite=lax" in cookie_header

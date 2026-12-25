@@ -328,3 +328,267 @@ async def test_persona_behavioral_rule_routes(api_ctx):
         stored_rules = list(stored)
         assert len(stored_rules) == 1
         assert stored_rules[0].content == "Do not use profanity"
+
+
+@pytest.mark.asyncio
+async def test_persona_validation_error_paths_and_update_delete(api_ctx):
+    client = api_ctx["client"]
+
+    alice = await _register(client, "persona-errors@example.com")
+    headers = _auth(alice["access_token"])
+
+    first = await client.post("/personas", headers=headers, json={"name": "First"})
+    assert first.status_code == 201, first.text
+    first_id = first.json()["id"]
+
+    second = await client.post("/personas", headers=headers, json={"name": "Second"})
+    assert second.status_code == 201, second.text
+
+    # POST validation failures -> 422.
+    invalid_creates = (
+        {"name": "   "},
+        {"name": "x" * 256},
+        {"limit_balance": "-1.00"},
+        {"limit_balance": "1.234"},
+        {"negative_constraints": ["   "]},
+        {"behavioral_rules": ["   "]},
+        {"behavioral_rules": [{"content": "   "}]},
+        {"behavioral_rules": [{"rule_type": "invalid", "content": "rule"}]},
+    )
+    for payload in invalid_creates:
+        response = await client.post("/personas", headers=headers, json=payload)
+        assert response.status_code == 422, (payload, response.text)
+
+    # Missing persona -> 404 on GET/PATCH/DELETE and the query delete alias.
+    missing_id = str(uuid.uuid4())
+    missing_get = await client.get(f"/personas/{missing_id}", headers=headers)
+    assert missing_get.status_code == 404
+    missing_patch = await client.patch(
+        f"/personas/{missing_id}",
+        headers=headers,
+        json={"name": "Renamed"},
+    )
+    assert missing_patch.status_code == 404
+    missing_delete = await client.delete(f"/personas/{missing_id}", headers=headers)
+    assert missing_delete.status_code == 404
+    missing_alias_delete = await client.delete(
+        "/personas",
+        headers=headers,
+        params={"persona_id": missing_id},
+    )
+    assert missing_alias_delete.status_code == 404
+
+    # PATCH validation failures, including explicit null for required fields.
+    invalid_patches = (
+        {"name": "   "},
+        {"name": None},
+        {"limit_balance": "-1.00"},
+        {"limit_balance": None},
+        {"is_active": None},
+    )
+    for payload in invalid_patches:
+        response = await client.patch(
+            f"/personas/{first_id}",
+            headers=headers,
+            json=payload,
+        )
+        assert response.status_code == 422, (payload, response.text)
+
+    # A user cannot self-promote a pending persona to ready via PATCH.
+    status_patch = await client.patch(
+        f"/personas/{first_id}",
+        headers=headers,
+        json={"status": "ready"},
+    )
+    assert status_patch.status_code == 200, status_patch.text
+    assert status_patch.json()["status"] == "pending"
+
+    # The indexing readiness gate still blocks inference for that persona.
+    not_ready = await client.post(
+        f"/api/v1/agents/{first_id}/generate-reply",
+        headers=headers,
+        json={"message": "hello"},
+    )
+    assert not_ready.status_code == 409
+
+    # Rename conflict -> 409; keeping the same name is a valid no-op.
+    conflict = await client.patch(
+        f"/personas/{first_id}",
+        headers=headers,
+        json={"name": "Second"},
+    )
+    assert conflict.status_code == 409
+    same_name = await client.patch(
+        f"/personas/{first_id}",
+        headers=headers,
+        json={"name": "First"},
+    )
+    assert same_name.status_code == 200
+
+    updated = await client.patch(
+        f"/personas/{first_id}",
+        headers=headers,
+        json={
+            "description": "Updated description",
+            "limit_balance": "75.25",
+            "is_active": False,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["description"] == "Updated description"
+    assert Decimal(str(updated.json()["limit_balance"])) == Decimal("75.25")
+    assert updated.json()["is_active"] is False
+
+    cleared = await client.patch(
+        f"/personas/{first_id}",
+        headers=headers,
+        json={"description": None},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["description"] is None
+
+    deleted = await client.delete(f"/personas/{first_id}", headers=headers)
+    assert deleted.status_code == 204
+    deleted_get = await client.get(f"/personas/{first_id}", headers=headers)
+    assert deleted_get.status_code == 404
+    repeat_delete = await client.delete(f"/personas/{first_id}", headers=headers)
+    assert repeat_delete.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_behavioral_rule_validation_and_error_paths(api_ctx):
+    client = api_ctx["client"]
+
+    alice = await _register(client, "rule-errors@example.com")
+    headers = _auth(alice["access_token"])
+
+    persona = await client.post(
+        "/personas",
+        headers=headers,
+        json={"name": "Rule Errors"},
+    )
+    assert persona.status_code == 201, persona.text
+    persona_id = persona.json()["id"]
+
+    rule = await client.post(
+        f"/personas/{persona_id}/rules",
+        headers=headers,
+        json={"content": "Original rule", "priority": 5},
+    )
+    assert rule.status_code == 201, rule.text
+    rule_id = rule.json()["id"]
+
+    # Rule creation validation failures -> 422.
+    invalid_creates = (
+        {"content": "   "},
+        {"content": None},
+        {"priority": -1},
+        {"priority": 10001},
+        {"rule_type": "invalid"},
+    )
+    for payload in invalid_creates:
+        response = await client.post(
+            f"/personas/{persona_id}/rules",
+            headers=headers,
+            json=payload,
+        )
+        assert response.status_code == 422, (payload, response.text)
+
+    missing_persona_id = str(uuid.uuid4())
+    missing_rule_id = str(uuid.uuid4())
+
+    missing_persona_list = await client.get(
+        f"/personas/{missing_persona_id}/rules",
+        headers=headers,
+    )
+    assert missing_persona_list.status_code == 404
+    missing_persona_create = await client.post(
+        f"/personas/{missing_persona_id}/rules",
+        headers=headers,
+        json={"content": "Orphan rule"},
+    )
+    assert missing_persona_create.status_code == 404
+    missing_persona_patch = await client.patch(
+        f"/personas/{missing_persona_id}/rules/{rule_id}",
+        headers=headers,
+        json={"content": "Updated"},
+    )
+    assert missing_persona_patch.status_code == 404
+    missing_persona_delete = await client.delete(
+        f"/personas/{missing_persona_id}/rules/{rule_id}",
+        headers=headers,
+    )
+    assert missing_persona_delete.status_code == 404
+    missing_rule_patch = await client.patch(
+        f"/personas/{persona_id}/rules/{missing_rule_id}",
+        headers=headers,
+        json={"content": "Updated"},
+    )
+    assert missing_rule_patch.status_code == 404
+    missing_rule_delete = await client.delete(
+        f"/personas/{persona_id}/rules/{missing_rule_id}",
+        headers=headers,
+    )
+    assert missing_rule_delete.status_code == 404
+
+    # Rule PATCH validation failures, including explicit null content.
+    invalid_patches = (
+        {"content": "   "},
+        {"content": None},
+        {"priority": None},
+        {"priority": -1},
+        {"rule_type": None},
+        {"rule_type": "invalid"},
+        {"is_active": None},
+    )
+    for payload in invalid_patches:
+        response = await client.patch(
+            f"/personas/{persona_id}/rules/{rule_id}",
+            headers=headers,
+            json=payload,
+        )
+        assert response.status_code == 422, (payload, response.text)
+
+    updated = await client.patch(
+        f"/personas/{persona_id}/behavioral-rules/{rule_id}",
+        headers=headers,
+        json={
+            "rule_type": "hardcoded_rule",
+            "content": "  Updated rule  ",
+            "priority": 2,
+            "is_active": False,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["rule_type"] == "hardcoded_rule"
+    assert body["content"] == "Updated rule"
+    assert body["priority"] == 2
+    assert body["is_active"] is False
+
+    # Another user cannot PATCH or DELETE Alice's rule.
+    bob = await _register(client, "rule-errors-bob@example.com")
+    bob_headers = _auth(bob["access_token"])
+    bob_patch = await client.patch(
+        f"/personas/{persona_id}/rules/{rule_id}",
+        headers=bob_headers,
+        json={"content": "Hijacked"},
+    )
+    assert bob_patch.status_code == 404
+    bob_delete = await client.delete(
+        f"/personas/{persona_id}/rules/{rule_id}",
+        headers=bob_headers,
+    )
+    assert bob_delete.status_code == 404
+
+    deleted = await client.delete(
+        f"/personas/{persona_id}/behavioral-rules/{rule_id}",
+        headers=headers,
+    )
+    assert deleted.status_code == 204
+    missing_after_delete = await client.patch(
+        f"/personas/{persona_id}/rules/{rule_id}",
+        headers=headers,
+        json={"content": "Gone"},
+    )
+    assert missing_after_delete.status_code == 404

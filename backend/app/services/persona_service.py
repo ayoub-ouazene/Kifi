@@ -79,9 +79,7 @@ async def create_persona(
         user_id=user_id,
         name=cleaned_name,
         description=description,
-        limit_balance=(
-            limit_balance if limit_balance is not None else Decimal("0.00")
-        ),
+        limit_balance=(limit_balance if limit_balance is not None else Decimal("0.00")),
         status=PersonaStatus.pending,
     )
     persona.behavioral_rules = list(behavioral_rules or [])
@@ -171,7 +169,6 @@ async def update_persona(
         "name",
         "description",
         "limit_balance",
-        "status",
         "is_active",
     }
     for field, value in changes.items():
@@ -179,7 +176,7 @@ async def update_persona(
             continue
         if field == "name":
             if value is None:
-                continue
+                raise InvalidPersonaError("Persona name must not be null")
             cleaned = str(value).strip()
             if not cleaned:
                 raise InvalidPersonaError("Persona name must not be blank")
@@ -345,7 +342,7 @@ async def update_behavioral_rule(
             continue
         if field == "content":
             if value is None:
-                continue
+                raise InvalidPersonaError("Behavioral rule content must not be null")
             cleaned = str(value).strip()
             if not cleaned:
                 raise InvalidPersonaError("Behavioral rule content must not be blank")

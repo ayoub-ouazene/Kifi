@@ -4,7 +4,14 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from db.models import BehavioralRuleType, PersonaStatus
 
@@ -74,6 +81,13 @@ class BehavioralRuleUpdate(BaseModel):
         if value is None:
             return None
         return _strip_required_text(value)
+
+    @model_validator(mode="after")
+    def reject_explicit_null_content(self) -> "BehavioralRuleUpdate":
+        """Reject an explicit ``null`` content value on PATCH."""
+        if "content" in self.model_fields_set and self.content is None:
+            raise ValueError("Behavioral rule content must not be null")
+        return self
 
 
 class BehavioralRuleResponse(BaseModel):
@@ -163,7 +177,6 @@ class PersonaUpdateRequest(BaseModel):
         max_digits=12,
         decimal_places=2,
     )
-    status: PersonaStatus | None = None
     is_active: bool | None = None
 
     @field_validator("name")
@@ -173,6 +186,13 @@ class PersonaUpdateRequest(BaseModel):
         if value is None:
             return None
         return _strip_required_text(value)
+
+    @model_validator(mode="after")
+    def reject_explicit_null_name(self) -> "PersonaUpdateRequest":
+        """Reject an explicit ``null`` name value on PATCH."""
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("Persona name must not be null")
+        return self
 
 
 class PersonaResponse(BaseModel):
