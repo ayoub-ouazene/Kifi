@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.routers import agents, auth, health, integrations
+from app.routers import agents, auth, health, integrations, personas
 from app.services.state_store import RedisStateStore, StateStore
 from db.session import engine
 from rag_bridge import (
@@ -90,6 +90,7 @@ def create_app(
 
     application.include_router(health.router)
     application.include_router(auth.router)
+    application.include_router(personas.router)
     application.include_router(integrations.router)
     application.include_router(agents.router)
     return application

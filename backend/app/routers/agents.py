@@ -8,7 +8,12 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.dependencies import get_app_settings, get_db, get_rag_bridge
+from app.dependencies import (
+    get_app_settings,
+    get_db,
+    get_rag_bridge,
+    get_state_store,
+)
 from app.schemas.agents import GenerateReplyRequest, GenerateReplyResponse
 from app.services.developer_inference import (
     AgentAuthError,
@@ -22,6 +27,7 @@ from app.services.developer_inference import (
     authorize_persona_access,
     generate_agent_reply,
 )
+from app.services.state_store import StateStore
 from rag_bridge import RAGWebSocketBridge
 
 router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
@@ -73,6 +79,7 @@ async def generate_reply(
     session: Annotated[AsyncSession, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     bridge: Annotated[RAGWebSocketBridge, Depends(get_rag_bridge)],
+    state_store: Annotated[StateStore, Depends(get_state_store)],
     api_key: Annotated[str | None, Security(_api_key_header)] = None,
     credentials: Annotated[
         HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
@@ -90,6 +97,7 @@ async def generate_reply(
             settings=settings,
             api_key=api_key,
             jwt_token=jwt_token,
+            state_store=state_store,
         )
         return await generate_agent_reply(
             persona=persona,
