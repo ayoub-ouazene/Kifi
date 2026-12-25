@@ -8,8 +8,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
-from app.services.security import TokenValidationError, decode_access_token
+from app.services.security import (
+    TokenValidationError,
+    decode_access_token_payload,
+)
 from app.services.state_store import StateStore
+from app.services.token_blacklist import is_access_token_revoked
 from app.services.user_service import get_user_by_id
 from db.models import User
 from db.session import AsyncSessionLocal, get_session
@@ -51,6 +55,7 @@ async def get_current_user(
     ],
     session: Annotated[AsyncSession, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
+    state_store: Annotated[StateStore, Depends(get_state_store)],
 ) -> User:
     """Authenticate the request via Bearer JWT header or ``access_token`` cookie.
 
@@ -59,12 +64,14 @@ async def get_current_user(
         credentials: Optional HTTP Bearer authorization credentials.
         session: Active async database session.
         settings: Application settings.
+        state_store: Shared state store holding blacklisted token markers.
 
     Returns:
         Active :class:`~db.models.User` corresponding to the validated JWT.
 
     Raises:
-        HTTPException: 401 if token is missing/invalid/expired or user is inactive.
+        HTTPException: 401 if token is missing/invalid/expired/revoked or user is
+            inactive.
     """
     token = (
         credentials.credentials if credentials else request.cookies.get("access_token")
@@ -77,7 +84,7 @@ async def get_current_user(
         )
 
     try:
-        user_id = decode_access_token(token, settings)
+        decoded = decode_access_token_payload(token, settings)
     except TokenValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -85,7 +92,19 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    user = await get_user_by_id(session, user_id)
+    if await is_access_token_revoked(
+        state_store,
+        token,
+        settings,
+        decoded=decoded,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication token has been revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user = await get_user_by_id(session, decoded.user_id)
     if user is None or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

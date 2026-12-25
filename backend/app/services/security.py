@@ -1,7 +1,9 @@
 """Security helpers: Argon2 password hashing, JWT tokens, and Fernet encryption."""
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import jwt
 from argon2 import PasswordHasher
@@ -15,6 +17,23 @@ _password_hasher = PasswordHasher()
 
 class TokenValidationError(Exception):
     """Raised when a JWT access token is missing, invalid, or expired."""
+
+
+@dataclass(frozen=True)
+class DecodedAccessToken:
+    """Validated claims extracted from a JWT access token.
+
+    Attributes:
+        user_id: Internal UUID of the authenticated user (``sub`` claim).
+        jti: Unique token identifier used for revocation, if present.
+        issued_at: Timestamp when the token was issued (``iat`` claim).
+        expires_at: Expiration timestamp (``exp`` claim).
+    """
+
+    user_id: uuid.UUID
+    jti: str | None
+    issued_at: datetime
+    expires_at: datetime
 
 
 class EncryptionError(Exception):
@@ -75,6 +94,7 @@ def create_access_token(
     payload = {
         "sub": str(user_id),
         "type": "access",
+        "jti": str(uuid.uuid4()),
         "iat": now,
         "exp": now + lifetime,
     }
@@ -83,15 +103,38 @@ def create_access_token(
     )
 
 
-def decode_access_token(token: str, settings: Settings) -> uuid.UUID:
-    """Decode and validate a JWT access token, returning the user's UUID.
+def _claim_to_datetime(raw: Any, claim_name: str) -> datetime:
+    """Convert a validated numeric JWT timestamp claim into an aware datetime.
+
+    Args:
+        raw: Claim value decoded from the JWT payload.
+        claim_name: Claim name used for error reporting.
+
+    Returns:
+        Timezone-aware UTC datetime.
+
+    Raises:
+        TokenValidationError: If the claim is not a numeric timestamp.
+    """
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo is not None else raw.replace(tzinfo=UTC)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise TokenValidationError(f"Invalid {claim_name} claim")
+    try:
+        return datetime.fromtimestamp(raw, tz=UTC)
+    except (OverflowError, OSError, ValueError) as exc:
+        raise TokenValidationError(f"Invalid {claim_name} claim") from exc
+
+
+def decode_access_token_payload(token: str, settings: Settings) -> DecodedAccessToken:
+    """Decode and validate a JWT access token and return its typed claims.
 
     Args:
         token: Encoded JWT bearer/cookie string.
         settings: Application settings containing JWT secret and allowed algorithm.
 
     Returns:
-        Internal user ``UUID`` extracted from the ``sub`` claim.
+        :class:`DecodedAccessToken` with user ID, token ID, and timestamps.
 
     Raises:
         TokenValidationError: If the secret is missing, signature fails,
@@ -114,9 +157,37 @@ def decode_access_token(token: str, settings: Settings) -> uuid.UUID:
         raise TokenValidationError("Invalid token type")
 
     try:
-        return uuid.UUID(str(payload["sub"]))
+        user_id = uuid.UUID(str(payload["sub"]))
     except (KeyError, ValueError) as exc:
         raise TokenValidationError("Invalid token subject") from exc
+
+    raw_jti = payload.get("jti")
+    jti = raw_jti if isinstance(raw_jti, str) and raw_jti.strip() else None
+    issued_at = _claim_to_datetime(payload.get("iat"), "iat")
+    expires_at = _claim_to_datetime(payload.get("exp"), "exp")
+    return DecodedAccessToken(
+        user_id=user_id,
+        jti=jti,
+        issued_at=issued_at,
+        expires_at=expires_at,
+    )
+
+
+def decode_access_token(token: str, settings: Settings) -> uuid.UUID:
+    """Decode and validate a JWT access token, returning the user's UUID.
+
+    Args:
+        token: Encoded JWT bearer/cookie string.
+        settings: Application settings containing JWT secret and allowed algorithm.
+
+    Returns:
+        Internal user ``UUID`` extracted from the ``sub`` claim.
+
+    Raises:
+        TokenValidationError: If the secret is missing, signature fails,
+            token is expired, or claims are invalid.
+    """
+    return decode_access_token_payload(token, settings).user_id
 
 
 def _build_fernet(encryption_key: str) -> Fernet:

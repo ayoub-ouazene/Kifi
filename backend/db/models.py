@@ -133,6 +133,20 @@ class SocialConnectionStatus(str, enum.Enum):
     revoked = "revoked"
 
 
+class BehavioralRuleType(str, enum.Enum):
+    """Kinds of configurable behavioral rules attached to a persona.
+
+    Attributes:
+        negative_constraint: A prohibition/negative prompt constraint that the
+            persona must never violate.
+        hardcoded_rule: A fixed prompt rule injected into the persona's style
+            conditioning instructions.
+    """
+
+    negative_constraint = "negative_constraint"
+    hardcoded_rule = "hardcoded_rule"
+
+
 # ---------------------------------------------------------------------------
 # Models
 # ---------------------------------------------------------------------------
@@ -271,6 +285,7 @@ class Persona(Base):
         updated_at: Row last-update timestamp (UTC).
         user: Parent ``User`` relationship.
         accounts: Connected source accounts linked to this persona.
+        behavioral_rules: Configurable behavioral and negative constraints.
     """
 
     __tablename__ = "personas"
@@ -338,6 +353,12 @@ class Persona(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    behavioral_rules: Mapped[list["BehavioralRule"]] = relationship(
+        "BehavioralRule",
+        back_populates="persona",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     __table_args__ = (
         Index("ix_personas_user_id", "user_id"),
@@ -354,6 +375,90 @@ class Persona(Base):
         return (
             f"<Persona id={self.id} name={self.name!r}"
             f" user_id={self.user_id} status={self.status}>"
+        )
+
+
+class BehavioralRule(Base):
+    """Configurable behavioral rule or negative constraint for a persona.
+
+    Attributes:
+        id: UUID primary key.
+        persona_id: FK to ``personas.id``; indexed and cascade-deleted.
+        rule_type: Whether the rule is a negative constraint or hardcoded rule.
+        content: Rule instruction text enforced during inference.
+        priority: Ordering weight (lower values are evaluated first).
+        is_active: Soft-disable flag for the rule.
+        created_at: Row creation timestamp (UTC).
+        updated_at: Row last-update timestamp (UTC).
+        persona: Parent ``Persona`` relationship.
+    """
+
+    __tablename__ = "behavioral_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    persona_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("personas.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rule_type: Mapped[BehavioralRuleType] = mapped_column(
+        Enum(
+            BehavioralRuleType,
+            name="behavioral_rule_type_enum",
+            validate_strings=True,
+        ),
+        nullable=False,
+        default=BehavioralRuleType.negative_constraint,
+    )
+    content: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+    priority: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+        onupdate=_now,
+    )
+
+    persona: Mapped["Persona"] = relationship(
+        "Persona",
+        back_populates="behavioral_rules",
+    )
+
+    __table_args__ = (
+        Index("ix_behavioral_rules_persona_id", "persona_id"),
+        Index("ix_behavioral_rules_persona_type", "persona_id", "rule_type"),
+    )
+
+    def __repr__(self) -> str:
+        """Return a developer-readable representation.
+
+        Returns:
+            String with id, persona_id, rule_type, and active state.
+        """
+        return (
+            f"<BehavioralRule id={self.id} persona_id={self.persona_id}"
+            f" rule_type={self.rule_type} is_active={self.is_active}>"
         )
 
 

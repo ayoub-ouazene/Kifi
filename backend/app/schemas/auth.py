@@ -49,3 +49,9 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class LogoutResponse(BaseModel):
+    """Response returned after revoking the current access token."""
+
+    status: str = "logged_out"

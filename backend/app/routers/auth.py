@@ -6,12 +6,26 @@ from typing import Annotated, Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, is_allowed_redirect_url
-from app.dependencies import get_app_settings, get_current_user, get_db
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
-from app.services.security import create_access_token
+from app.dependencies import (
+    get_app_settings,
+    get_current_user,
+    get_db,
+    get_state_store,
+)
+from app.schemas.auth import (
+    LoginRequest,
+    LogoutResponse,
+    RegisterRequest,
+    TokenResponse,
+    UserResponse,
+)
+from app.services.security import TokenValidationError, create_access_token
+from app.services.state_store import StateStore
+from app.services.token_blacklist import revoke_access_token
 from app.services.user_service import (
     EmailConflictError,
     InactiveUserError,
@@ -37,6 +51,7 @@ router = APIRouter(tags=["auth"])
 _OAUTH_STATE_COOKIE = "oauth_state"
 _OAUTH_COOKIE_PATH = "/auth"
 _OAUTH_STATE_TTL_SECONDS = 600
+_bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def _build_oauth_client(
@@ -240,6 +255,44 @@ async def login(
         ) from exc
 
     return TokenResponse(access_token=token, user=UserResponse.model_validate(user))
+
+
+@router.post("/logout", response_model=LogoutResponse)
+async def logout(
+    request: Request,
+    response: Response,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ],
+    state_store: Annotated[StateStore, Depends(get_state_store)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> LogoutResponse:
+    """Revoke the current JWT access token and clear the auth cookie.
+
+    Blacklists the token's ``jti`` until its natural expiration so subsequent
+    requests with the same Bearer token or cookie are rejected with HTTP 401.
+    """
+    token = (
+        credentials.credentials if credentials else request.cookies.get("access_token")
+    )
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing authentication token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    try:
+        await revoke_access_token(state_store, token, settings)
+    except TokenValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+    response.delete_cookie("access_token", path="/")
+    return LogoutResponse()
 
 
 @router.get("/me", response_model=UserResponse)

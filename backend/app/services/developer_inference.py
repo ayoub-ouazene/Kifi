@@ -14,7 +14,12 @@ from app.schemas.agents import (
     GenerateReplyResponse,
     IncomingMessageTurn,
 )
-from app.services.security import TokenValidationError, decode_access_token
+from app.services.security import (
+    TokenValidationError,
+    decode_access_token_payload,
+)
+from app.services.state_store import StateStore
+from app.services.token_blacklist import is_access_token_revoked
 from app.services.user_service import get_user_by_id
 from db.models import Persona, PersonaStatus
 from rag_bridge import (
@@ -199,6 +204,7 @@ async def authorize_persona_access(
     settings: Settings,
     api_key: str | None = None,
     jwt_token: str | None = None,
+    state_store: StateStore | None = None,
 ) -> Persona:
     """Authenticate caller (Developer API key or JWT) and validate persona state.
 
@@ -211,12 +217,13 @@ async def authorize_persona_access(
         settings: Application settings containing JWT verification config.
         api_key: Optional Developer API key from ``X-API-Key`` header.
         jwt_token: Optional JWT access token from ``Authorization`` or cookie.
+        state_store: Shared state store used to reject blacklisted JWT tokens.
 
     Returns:
         Validated, active, ready :class:`~db.models.Persona`.
 
     Raises:
-        AgentAuthError: If credentials are missing, invalid, or expired.
+        AgentAuthError: If credentials are missing, invalid, expired, or revoked.
         AgentNotFoundError: If the persona does not exist (JWT path).
         AgentForbiddenError: If caller does not own the persona or it/user is inactive.
         AgentNotReadyError: If ``persona.status != PersonaStatus.ready``.
@@ -239,10 +246,19 @@ async def authorize_persona_access(
     else:
         assert jwt_token is not None
         try:
-            user_id = decode_access_token(jwt_token, settings)
+            decoded = decode_access_token_payload(jwt_token, settings)
         except TokenValidationError as exc:
             raise AgentAuthError(str(exc)) from exc
 
+        if state_store is not None and await is_access_token_revoked(
+            state_store,
+            jwt_token,
+            settings,
+            decoded=decoded,
+        ):
+            raise AgentAuthError("Authentication token has been revoked")
+
+        user_id = decoded.user_id
         user = await get_user_by_id(session, user_id)
         if user is None or not user.is_active:
             raise AgentAuthError("Invalid or inactive user account")
