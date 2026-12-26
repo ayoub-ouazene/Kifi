@@ -37,6 +37,9 @@ from kifi_knwolegde_pipeline.inference.persona import PersonaProfile, resolve_sc
 from pydantic import BaseModel, ConfigDict
 
 MAX_EXAMPLES = 5
+MAX_BUBBLES = 3
+# The model writes this instead of a reply when a human should take over.
+ESCALATE_MARKER = "ESCALATE:"
 MAX_HISTORY_TURNS = 12
 MAX_TEXT_CHARS = 600
 
@@ -174,8 +177,10 @@ You receive: (1) the incoming message to reply to, (2) the recent chat history w
 - If asked for something illegal or harmful, brush it off in character, in the same Darija and script, without lectures or AI disclaimers."""
     )
     sections.append(
-        """# OUTPUT
-- Output ONLY the message text to send: no quotes, no labels ("Reply:", the persona name), no markdown, no explanation."""
+        f"""# OUTPUT
+- Output ONLY the message text to send: no quotes, no labels ("Reply:", the persona name), no markdown, no explanation.
+- One chat bubble per line. If the persona usually sends a few short messages in a row (see the examples), split the reply over at most {MAX_BUBBLES} lines; otherwise use one line.
+- If you cannot reply as the persona without inventing private facts or commitments (money, meetings, promises, personal news), or the conversation is serious (emergency, health, grief, conflict), output exactly one line: {ESCALATE_MARKER} <short reason in English>"""
     )
     return "\n\n".join(sections)
 

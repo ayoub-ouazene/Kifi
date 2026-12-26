@@ -23,6 +23,16 @@ from pydantic import BaseModel, ConfigDict
 # Labels the model sometimes prefixes despite the instructions.
 _LABEL = re.compile(r"^\s*(?:reply|response|persona|answer|assistant)\s*(?:\(reply\))?\s*:\s*", re.IGNORECASE)
 
+# Assistant / AI giveaways ("ZERO AI TRAITS" in llm_twin's prompt), in the
+# languages Kifi personas text in. A persona is a person, never a bot.
+_AI_TRAITS = re.compile(
+    r"\b(?:as an ai|i am an ai|i'm an ai|i'm a bot|language model|how can i (?:help|assist)|"
+    r"en tant qu['’]ia|je suis une ia|je suis un (?:robot|assistant)|assistant virtuel|"
+    r"comment puis-je vous aider)\b"
+    r"|ذكاء اصطناعي|نموذج لغوي|مساعد افتراضي|كيف يمكنني مساعدتك",
+    re.IGNORECASE,
+)
+
 
 class ReplyCheck(BaseModel):
     """Result of checking one generated reply."""
@@ -33,6 +43,7 @@ class ReplyCheck(BaseModel):
     wrong_script: bool = False
     msa_markers: tuple[str, ...] = ()
     banned_phrases: tuple[str, ...] = ()
+    ai_traits: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()
 
 
@@ -45,7 +56,7 @@ def clean_reply(reply: str) -> str:
 
 
 def check_reply(reply: str, *, script: Script, banned: Sequence[str] = ()) -> ReplyCheck:
-    """Check script, MSA fallback and banned phrases (whole-phrase, case-insensitive)."""
+    """Check script, MSA fallback, banned phrases (whole-phrase, any case) and AI giveaways."""
     arabic, latin = letter_counts(reply)
     wrong_script = (arabic + latin) > 0 and (
         (script is Script.arabizi and arabic > 0) or (script is Script.arabic and latin > arabic)
@@ -53,6 +64,7 @@ def check_reply(reply: str, *, script: Script, banned: Sequence[str] = ()) -> Re
     msa = tuple(find_msa_markers(reply))
     lowered = reply.lower()
     hit = tuple(p for p in banned if re.search(rf"(?<!\w){re.escape(p.lower())}(?!\w)", lowered))
+    ai = tuple(dict.fromkeys(m.group(0).lower() for m in _AI_TRAITS.finditer(reply)))
 
     reasons = []
     if wrong_script:
@@ -61,8 +73,15 @@ def check_reply(reply: str, *, script: Script, banned: Sequence[str] = ()) -> Re
         reasons.append("uses MSA instead of Darija: " + ", ".join(msa))
     if hit:
         reasons.append("uses banned phrase(s): " + ", ".join(hit))
+    if ai:
+        reasons.append("sounds like an AI assistant: " + ", ".join(ai))
     return ReplyCheck(
-        ok=not reasons, wrong_script=wrong_script, msa_markers=msa, banned_phrases=hit, reasons=tuple(reasons)
+        ok=not reasons,
+        wrong_script=wrong_script,
+        msa_markers=msa,
+        banned_phrases=hit,
+        ai_traits=ai,
+        reasons=tuple(reasons),
     )
 
 
