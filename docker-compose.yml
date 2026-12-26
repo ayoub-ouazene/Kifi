@@ -29,6 +29,25 @@ services:
       timeout: 5s
       retries: 10
 
+  qdrant:
+    # Vector store for the knowledge pipeline (collection kifi_message_chunks).
+    # Needs Qdrant >= 1.11 for the is_tenant payload index used for tenant isolation.
+    image: qdrant/qdrant:${QDRANT_IMAGE_TAG:-latest}
+    environment:
+      # Empty = no auth (local dev only). Set it for any shared deployment and
+      # pass the same value as KIFI_QDRANT_API_KEY.
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}
+    ports:
+      - "6333:6333"   # REST
+      - "6334:6334"   # gRPC
+    volumes:
+      - qdrantdata:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   api:
     build:
       context: ./backend
@@ -46,6 +65,8 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       ALLOWED_REDIRECT_URLS: ${ALLOWED_REDIRECT_URLS:-http://localhost:3000,http://localhost:8000}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      KIFI_QDRANT_URL: http://qdrant:6333
+      KIFI_QDRANT_API_KEY: ${QDRANT_API_KEY:-}
     ports:
       - "8000:8000"
     volumes:
@@ -60,6 +81,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      qdrant:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -69,3 +92,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  qdrantdata:
