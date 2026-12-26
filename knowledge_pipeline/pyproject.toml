@@ -17,10 +17,21 @@ dependencies = [
 kifi-knwolegde-pipeline = "kifi_knwolegde_pipeline:main"
 
 [project.optional-dependencies]
+# Embedding model (81melody/algerianDeBERTa, mean pooling, as in llm_twin).
 embeddings = [
-    "fastembed>=0.5",
+    "torch>=2.6",
+    "transformers>=4.46",
 ]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+# CPU-only torch: the default Linux wheel pulls several GB of CUDA libraries.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

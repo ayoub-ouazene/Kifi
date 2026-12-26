@@ -11,10 +11,11 @@ KIFI_QDRANT_URL                Qdrant endpoint, e.g. ``http://localhost:6333``.
 KIFI_QDRANT_API_KEY            Qdrant Cloud API key (optional for a local Qdrant).
 KIFI_QDRANT_COLLECTION         Collection holding the message chunks.
 KIFI_QDRANT_UPSERT_BATCH_SIZE  Points per upsert request.
-KIFI_EMBEDDING_MODEL_ID        fastembed model id. Changing it changes the vector size,
-                               so it also needs a new collection name.
+KIFI_EMBEDDING_MODEL_ID        Hugging Face encoder id (mean-pooled). Changing it can change
+                               the vector size, so it also needs a new collection name.
 KIFI_EMBEDDING_BATCH_SIZE      Texts per embedding batch.
-KIFI_EMBEDDING_CACHE_DIR       Where model weights are cached (optional).
+KIFI_EMBEDDING_CACHE_DIR       Where model weights are cached (optional; default is the
+                               Hugging Face cache, ~/.cache/huggingface).
 =============================  ==========================================================
 """
 
@@ -28,8 +29,9 @@ ENV_PREFIX = "KIFI_"
 
 DEFAULT_QDRANT_URL = "http://localhost:6333"
 DEFAULT_COLLECTION = "kifi_message_chunks"
-# Multilingual (incl. Arabic and French), sentence-similarity trained, 384-d, ~0.2 GB.
-DEFAULT_EMBEDDING_MODEL_ID = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+# DeBERTa-v2 trained on Algerian dialect (Darija, Arabic and Latin script), 512-d,
+# ~0.23 GB. Same model as the llm_twin reference.
+DEFAULT_EMBEDDING_MODEL_ID = "81melody/algerianDeBERTa"
 
 
 def _positive_int(name: str, raw: str) -> int:

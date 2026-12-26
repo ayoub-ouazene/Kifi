@@ -9,7 +9,7 @@ Hermetic by design
 ------------------
 * Qdrant runs **in-process** (``QdrantClient(":memory:")``): no server, no network.
 * The embedding model is replaced by :class:`FakeEmbedder` (hash-based vectors),
-  so nothing is downloaded and fastembed does not need to be installed.
+  so nothing is downloaded and torch/transformers do not need to be installed.
 * The step modules import ``zenml`` and ``llm_twin``; like ``test_clean.py``
   they are imported by path with tiny fakes in ``sys.modules`` *only during the
   import* (``sys.modules`` is restored afterwards).
