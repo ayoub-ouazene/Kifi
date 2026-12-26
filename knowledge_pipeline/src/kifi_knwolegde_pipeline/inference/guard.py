@@ -1,0 +1,71 @@
+"""Check a generated reply against the prompt it came from.
+
+The prompt asks for the right script, Darija rather than MSA, and no banned
+phrases; models do not always comply. :func:`check_reply` makes those
+checks mechanical so the RAG server can regenerate (or escalate) instead of
+sending a reply that breaks the persona's rules. Free-text negative rules
+that cannot be checked mechanically are still enforced by the prompt only.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+
+from kifi_knwolegde_pipeline.inference.darija import (
+    Script,
+    find_msa_markers,
+    letter_counts,
+)
+from kifi_knwolegde_pipeline.inference.prompt import AssembledPrompt
+from pydantic import BaseModel, ConfigDict
+
+# Labels the model sometimes prefixes despite the instructions.
+_LABEL = re.compile(r"^\s*(?:reply|response|persona|answer|assistant)\s*(?:\(reply\))?\s*:\s*", re.IGNORECASE)
+
+
+class ReplyCheck(BaseModel):
+    """Result of checking one generated reply."""
+
+    model_config = ConfigDict(frozen=True)
+
+    ok: bool
+    wrong_script: bool = False
+    msa_markers: tuple[str, ...] = ()
+    banned_phrases: tuple[str, ...] = ()
+    reasons: tuple[str, ...] = ()
+
+
+def clean_reply(reply: str) -> str:
+    """Strip a leading label and surrounding quotes the model may add."""
+    text = _LABEL.sub("", reply.strip())
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'«“":
+        text = text[1:-1].strip()
+    return text.strip("«»“”").strip()
+
+
+def check_reply(reply: str, *, script: Script, banned: Sequence[str] = ()) -> ReplyCheck:
+    """Check script, MSA fallback and banned phrases (whole-phrase, case-insensitive)."""
+    arabic, latin = letter_counts(reply)
+    wrong_script = (arabic + latin) > 0 and (
+        (script is Script.arabizi and arabic > 0) or (script is Script.arabic and latin > arabic)
+    )
+    msa = tuple(find_msa_markers(reply))
+    lowered = reply.lower()
+    hit = tuple(p for p in banned if re.search(rf"(?<!\w){re.escape(p.lower())}(?!\w)", lowered))
+
+    reasons = []
+    if wrong_script:
+        reasons.append(f"not written in {script.value}")
+    if msa:
+        reasons.append("uses MSA instead of Darija: " + ", ".join(msa))
+    if hit:
+        reasons.append("uses banned phrase(s): " + ", ".join(hit))
+    return ReplyCheck(
+        ok=not reasons, wrong_script=wrong_script, msa_markers=msa, banned_phrases=hit, reasons=tuple(reasons)
+    )
+
+
+def check_against(prompt: AssembledPrompt, reply: str) -> ReplyCheck:
+    """:func:`check_reply` with the script and banned phrases the prompt used."""
+    return check_reply(clean_reply(reply), script=prompt.script, banned=prompt.banned_phrases)
