@@ -1,0 +1,167 @@
+"""Pydantic schemas for Telegram, Reddit, ZIP upload, and data_warehouse routes."""
+
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+from integrations.schemas import TelegramDialog, TelegramUserInfo
+
+
+class TelegramSendCodeRequest(BaseModel):
+    """Request body for ``POST /api/v1/integrations/telegram/send-code``."""
+
+    phone_number: str = Field(
+        min_length=5,
+        max_length=32,
+        description="International phone number (e.g. '+213550123456').",
+    )
+
+
+class TelegramChallengeRequest(BaseModel):
+    """Request body referencing an active Telegram OTP challenge."""
+
+    challenge_id: str = Field(min_length=1)
+
+
+class TelegramSendCodeResponse(BaseModel):
+    """Response body after sending or resending a Telegram OTP code.
+
+    Never exposes ``temp_session`` or ``phone_code_hash``.
+    """
+
+    challenge_id: str
+    status: str = "code_sent"
+    delivery_type: str | None = None
+    next_type: str | None = None
+    timeout: int | None = None
+
+
+class TelegramCancelCodeResponse(BaseModel):
+    """Response body for ``POST /api/v1/integrations/telegram/cancel-code``."""
+
+    status: str = "cancelled"
+    cancelled: bool
+
+
+class TelegramVerifyCodeRequest(BaseModel):
+    """Request body for ``POST /api/v1/integrations/telegram/verify-code``."""
+
+    challenge_id: str = Field(min_length=1)
+    code: str = Field(min_length=1, max_length=20)
+
+
+class TelegramVerify2FARequest(BaseModel):
+    """Request body for ``POST /api/v1/integrations/telegram/verify-2fa``."""
+
+    challenge_id: str = Field(min_length=1)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class TelegramVerifyResponse(BaseModel):
+    """Response returned after OTP or 2FA verification.
+
+    Never exposes ``temp_session`` or ``session_string``.
+    """
+
+    status: str
+    challenge_id: str | None = None
+    account: TelegramUserInfo | None = None
+
+
+class TelegramDialogsResponse(BaseModel):
+    """Response body for ``GET /api/v1/integrations/telegram/dialogs``."""
+
+    dialogs: list[TelegramDialog]
+
+
+class TelegramDialogSelection(BaseModel):
+    """Dialog selected by the user for ingestion."""
+
+    chat_id: int
+    name: str
+    is_user: bool = True
+    is_group: bool = False
+
+
+class TelegramIngestRequest(BaseModel):
+    """Request body for ``POST /api/v1/integrations/telegram/ingest``."""
+
+    persona_id: uuid.UUID
+    dialogs: list[TelegramDialogSelection] = Field(min_length=1)
+    limit: int = Field(default=500, ge=1, le=5000)
+
+
+class RedditIngestRequest(BaseModel):
+    """Request body for ``POST /api/v1/integrations/reddit/ingest``."""
+
+    persona_id: uuid.UUID
+    max_pages: int = Field(default=10, ge=1, le=50)
+
+
+class IngestQueuedResponse(BaseModel):
+    """Response returned when an async ingestion job is queued."""
+
+    status: str = "queued"
+    platform: str
+    persona_id: uuid.UUID
+    items_queued: int
+
+
+class ZipUploadResponse(BaseModel):
+    """Response returned after extracting, cleaning, and saving a ZIP export."""
+
+    platform: str
+    persona_id: uuid.UUID
+    account_id: str | None = None
+    conversations_saved: int
+    messages_saved: int
+    warnings: list[str] = Field(default_factory=list)
+
+
+class WarehouseConversationSummary(BaseModel):
+    """Summary of a cleaned conversation stored in PostgreSQL ``data_warehouse``."""
+
+    platform: str
+    conversation_id: str
+    message_count: int
+    is_selected: bool
+    first_message_at: datetime | None = None
+    last_message_at: datetime | None = None
+
+
+class WarehouseConversationsResponse(BaseModel):
+    """Response listing cleaned conversations available for user selection."""
+
+    persona_id: uuid.UUID
+    conversations: list[WarehouseConversationSummary]
+
+
+class ConversationSelectionRequest(BaseModel):
+    """Request body to toggle ``is_selected`` for conversations in ``data_warehouse``."""
+
+    persona_id: uuid.UUID
+    conversation_ids: list[str] = Field(min_length=1)
+    is_selected: bool
+
+
+class ConversationSelectionResponse(BaseModel):
+    """Response reporting how many cleaned rows were updated."""
+
+    persona_id: uuid.UUID
+    updated_messages: int
+    is_selected: bool
+
+
+class RagIndexRequest(BaseModel):
+    """Request body to forward selected ``data_warehouse`` conversations to RAG."""
+
+    persona_id: uuid.UUID
+
+
+class RagIndexResponse(BaseModel):
+    """Response summarizing selected conversations forwarded to RAG."""
+
+    persona_id: uuid.UUID
+    conversations_indexed: int
+    messages_indexed: int

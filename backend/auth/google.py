@@ -89,7 +89,9 @@ class GoogleOAuth:
             token_data = token_response.json()
             access_token = token_data.get("access_token")
             if not access_token:
-                raise TokenExchangeError("Google token response did not include access_token")
+                raise TokenExchangeError(
+                    "Google token response did not include access_token"
+                )
 
             profile_response = await client.get(
                 self.userinfo_url,

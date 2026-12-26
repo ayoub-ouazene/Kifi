@@ -26,7 +26,9 @@ class OAuthUserProfile(BaseModel):
     email: str | None = Field(
         default=None, description="Provider email address, if available."
     )
-    name: str | None = Field(default=None, description="Provider display name, if available.")
+    name: str | None = Field(
+        default=None, description="Provider display name, if available."
+    )
     avatar_url: str | None = Field(
         default=None, description="Profile image URL, if available."
     )
