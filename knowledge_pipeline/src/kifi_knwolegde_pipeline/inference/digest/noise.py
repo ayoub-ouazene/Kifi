@@ -20,6 +20,11 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from kifi_knwolegde_pipeline.inference.darija import normalize_arabic
+from kifi_knwolegde_pipeline.inference.security import (
+    detect_injection,
+    redact,
+    sanitize_untrusted,
+)
 from pydantic import BaseModel, ConfigDict
 
 Kind = Literal["announcement", "deadline", "action"]
@@ -40,24 +45,15 @@ class GroupMessage(BaseModel):
     kinds: frozenset[Kind] = frozenset()
     strong: bool = False
     due: str | None = None
+    injection: tuple[str, ...] = ()  # injection attempts found (the text is kept, as data)
 
 
 # ---------------------------------------------------------------------------
 # Text helpers
 # ---------------------------------------------------------------------------
-_PII_RULES = [
-    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[EMAIL]"),
-    (re.compile(r"(?<!\d)(?:\+?213|0)[\s.-]?[5-7](?:[\s.-]?\d{2}){4}(?!\d)"), "[PHONE]"),
-    (re.compile(r"(?<!\d)\d{20}(?!\d)"), "[RIP]"),
-    (re.compile(r"(?<!\d)(?:\d{4}[\s-]?){3}\d{4}(?!\d)"), "[CARD]"),
-]
-
-
-def redact(text: str) -> str:
-    """Hide e-mails, phone, RIP and card numbers before the text goes to an LLM."""
-    for pattern, placeholder in _PII_RULES:
-        text = pattern.sub(placeholder, text)
-    return text
+# ``redact`` (e-mails, phones, RIP/CCP, cards, IBAN, passwords) comes from
+# :mod:`~kifi_knwolegde_pipeline.inference.security` and is re-exported here.
+__all__ = ["KINDS", "FilterResult", "GroupMessage", "Kind", "detect_signals", "noise_reason", "prepare_messages", "redact"]
 
 
 def _fold(text: str) -> str:
@@ -323,7 +319,7 @@ def prepare_messages(history: Sequence[Mapping[str, Any]]) -> FilterResult:
         if line.strip() or not str(turn.get("text", turn.get("content")) or "").strip()
     ]
     for position, (turn, line) in enumerate(lines, 1):
-        text = " ".join(line.split())
+        text = " ".join(sanitize_untrusted(line).split())
         if len(text) > MAX_MESSAGE_CHARS:
             text = text[: MAX_MESSAGE_CHARS - 1] + "…"
         kinds, strong, due = detect_signals(text) if text else (frozenset(), False, None)
@@ -345,6 +341,7 @@ def prepare_messages(history: Sequence[Mapping[str, Any]]) -> FilterResult:
                 kinds=kinds,
                 strong=strong,
                 due=due,
+                injection=detect_injection(text),
             )
         )
     return FilterResult(kept=kept, dropped=dropped, total=len(lines))

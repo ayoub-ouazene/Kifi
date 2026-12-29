@@ -82,6 +82,7 @@ class PersonaAgent:
             retrieved=points,
             requested_script=requested_script,
             max_examples=self.max_examples,
+            scope=self.scope,
         )
         reply = await generate_reply(
             prompt, self.llm, max_attempts=self.max_attempts, min_confidence=self.min_confidence

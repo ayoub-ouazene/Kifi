@@ -177,12 +177,13 @@ class TestConfidence:
 class TestGenerateReply:
     def test_multi_bubble_reply(self, persona):
         llm = ScriptedLLM(LLMResult(text="wesh khouya\nlabas, w nta?", tokens_used=42, finish_reason="stop"))
-        r = run(generate_reply(prompt_with(persona), llm))
+        prompt = prompt_with(persona)
+        r = run(generate_reply(prompt, llm))
         assert r.messages_to_send == ["wesh khouya", "labas, w nta?"]
         assert not r.escalate and r.escalation_reason is None
         assert 0.35 <= r.confidence_score <= 1.0
         assert r.tokens_used == 42 and r.attempts == 1
-        assert llm.calls[0] == prompt_with(persona).messages
+        assert llm.calls[0] == prompt.messages
 
     def test_plain_string_llm_result(self, persona):
         r = run(generate_reply(prompt_with(persona), ScriptedLLM("labas")))
