@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -175,6 +176,38 @@ def normalize_and_debounce_turns(
     return debounced
 
 
+# Caller metadata is forwarded to the RAG server, so it must never carry
+# identity, scope or instructions: tenant ids always come from the persona row.
+RESERVED_METADATA_KEYS = frozenset(
+    {
+        "user_id", "persona_id", "contact_id", "tenant", "tenant_id", "scope", "owner", "owner_id",
+        "system", "system_prompt", "prompt", "instructions", "instruction", "rules", "behavioral_rules",
+        "persona", "role", "messages", "history", "conversation_history", "examples", "context",
+    }
+)  # fmt: skip
+_METADATA_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+MAX_METADATA_KEYS = 20
+MAX_METADATA_VALUE_CHARS = 200
+
+
+def sanitize_request_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Keep only harmless caller hints (``platform``, ``script``, ``channel``…).
+
+    Drops reserved keys (tenant ids, prompts, rules, history), keys that are
+    not short ``snake_case`` names, and values that are not short strings,
+    numbers or booleans. At most :data:`MAX_METADATA_KEYS` keys are kept.
+    """
+    clean: dict[str, Any] = {}
+    for key, value in metadata.items():
+        if len(clean) >= MAX_METADATA_KEYS:
+            break
+        if not isinstance(key, str) or not _METADATA_KEY_RE.match(key) or key in RESERVED_METADATA_KEYS:
+            continue
+        if isinstance(value, bool | int | float) or isinstance(value, str) and len(value) <= MAX_METADATA_VALUE_CHARS:
+            clean[key] = value
+    return clean
+
+
 def split_reply_into_bursts(text: str) -> list[str]:
     """Split a streamed reply into natural texting bubbles when parts are absent.
 
@@ -304,7 +337,7 @@ async def generate_agent_reply(
         AgentUpstreamError: If the RAG server emits an ``ErrorEvent`` or invalid frame.
     """
     turns = normalize_and_debounce_turns(payload)
-    metadata = dict(payload.metadata)
+    metadata = sanitize_request_metadata(dict(payload.metadata))
     metadata.setdefault("channel", "developer_api")
 
     req = InferenceRequest(

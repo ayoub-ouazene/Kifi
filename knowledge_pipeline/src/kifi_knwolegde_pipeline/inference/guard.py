@@ -5,6 +5,11 @@ phrases; models do not always comply. :func:`check_reply` makes those
 checks mechanical so the RAG server can regenerate (or escalate) instead of
 sending a reply that breaks the persona's rules. Free-text negative rules
 that cannot be checked mechanically are still enforced by the prompt only.
+
+:func:`check_against` also runs the disclosure check
+(:func:`~kifi_knwolegde_pipeline.inference.security.check_disclosure`): no
+system instructions, nothing from the persona's other conversations, no
+private data the contact did not write first.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from kifi_knwolegde_pipeline.inference.darija import (
     letter_counts,
 )
 from kifi_knwolegde_pipeline.inference.prompt import AssembledPrompt
+from kifi_knwolegde_pipeline.inference.security import check_disclosure
 from pydantic import BaseModel, ConfigDict
 
 # Labels the model sometimes prefixes despite the instructions.
@@ -44,7 +50,13 @@ class ReplyCheck(BaseModel):
     msa_markers: tuple[str, ...] = ()
     banned_phrases: tuple[str, ...] = ()
     ai_traits: tuple[str, ...] = ()
+    disclosure: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()
+
+    @property
+    def leaks(self) -> bool:
+        """True if the reply would disclose something confidential."""
+        return bool(self.disclosure)
 
 
 def clean_reply(reply: str) -> str:
@@ -86,5 +98,19 @@ def check_reply(reply: str, *, script: Script, banned: Sequence[str] = ()) -> Re
 
 
 def check_against(prompt: AssembledPrompt, reply: str) -> ReplyCheck:
-    """:func:`check_reply` with the script and banned phrases the prompt used."""
-    return check_reply(clean_reply(reply), script=prompt.script, banned=prompt.banned_phrases)
+    """Run :func:`check_reply` with the prompt's script and banned phrases, plus the disclosure check."""
+    text = clean_reply(reply)
+    check = check_reply(text, script=prompt.script, banned=prompt.banned_phrases)
+    disclosure = check_disclosure(
+        text,
+        confidential=prompt.confidential,
+        other_conversations=prompt.other_conversations,
+        own_past_replies=prompt.own_past_replies,
+        allowed=prompt.conversation,
+        canary=prompt.canary,
+    )
+    if not disclosure:
+        return check
+    return check.model_copy(
+        update={"ok": False, "disclosure": disclosure, "reasons": (*check.reasons, *disclosure)}
+    )
