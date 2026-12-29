@@ -33,6 +33,12 @@ class IncomingMessageTurn(BaseModel):
     )
 
 
+MAX_REPLY_MESSAGES = 50
+"""Most turns a ``live_reply`` / ``playground`` request may carry."""
+MAX_SUMMARIZE_MESSAGES = 1000
+"""Most turns a ``summarize`` request may carry (a backlog of unread group messages)."""
+
+
 class GenerateReplyRequest(BaseModel):
     """Request body for ``POST /api/v1/agents/{persona_id}/generate-reply``.
 
@@ -49,8 +55,11 @@ class GenerateReplyRequest(BaseModel):
     messages: list[str | IncomingMessageTurn] | None = Field(
         default=None,
         min_length=1,
-        max_length=50,
-        description="Array of incoming messages or conversation turns.",
+        max_length=MAX_SUMMARIZE_MESSAGES,
+        description=(
+            "Array of incoming messages or conversation turns: at most "
+            f"{MAX_REPLY_MESSAGES} to reply to, or {MAX_SUMMARIZE_MESSAGES} with mode='summarize'."
+        ),
     )
     contact_id: str | None = Field(
         default=None,
@@ -87,6 +96,11 @@ class GenerateReplyRequest(BaseModel):
         if not has_single and not has_list:
             raise ValueError(
                 "Provide a non-empty 'message' or at least one item in 'messages'"
+            )
+        if self.mode != "summarize" and self.messages and len(self.messages) > MAX_REPLY_MESSAGES:
+            raise ValueError(
+                f"At most {MAX_REPLY_MESSAGES} messages per reply request; "
+                f"use mode='summarize' for up to {MAX_SUMMARIZE_MESSAGES}"
             )
         return self
 
