@@ -1,0 +1,246 @@
+"use client";
+
+import { useState } from "react";
+import { Check, CreditCard, Plus, Wallet } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
+import { useToast } from "@/components/providers";
+import { BILLING_PLANS } from "@/lib/api/mock-data";
+import { useWorkspace } from "@/lib/store";
+import { cn, formatDzd, formatRelativeTime } from "@/lib/utils";
+
+const TOPUP_AMOUNTS = [1000, 2500, 5000, 10000];
+
+export default function BillingPage() {
+  const { data, topUpWallet } = useWorkspace();
+  const { notify } = useToast();
+  const [topupOpen, setTopupOpen] = useState(false);
+  const [amount, setAmount] = useState(2500);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-subtle">
+            Chargily Pay V2 · Prepaid DZD
+          </p>
+          <h1 className="mt-1 font-display text-[30px] font-semibold tracking-[-0.03em] text-ink">
+            Billing & Wallet
+          </h1>
+        </div>
+
+        <Dialog open={topupOpen} onOpenChange={setTopupOpen}>
+          <DialogTrigger asChild>
+            <Button size="sm">
+              <Plus className="h-4 w-4" />
+              Top up wallet
+            </Button>
+          </DialogTrigger>
+          <DialogContent
+            title="Top up DZD wallet"
+            description="Simulated Chargily Pay V2 checkout (EDAHABIA / CIB)."
+          >
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {TOPUP_AMOUNTS.map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setAmount(val)}
+                    className={cn(
+                      "rounded-xl border py-3 font-mono text-[13px] font-semibold cursor-pointer",
+                      amount === val
+                        ? "border-accent bg-accent-soft text-accent-hover"
+                        : "border-line-strong bg-paper text-ink hover:bg-surface-2",
+                    )}
+                  >
+                    {formatDzd(val)}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[12.5px] text-ink-muted">
+                No real charge occurs while <code className="font-mono">NEXT_PUBLIC_USE_MOCKS=true</code>. Clicking below appends a simulated ledger row.
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setTopupOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  onClick={() => {
+                    topUpWallet(amount);
+                    setTopupOpen(false);
+                    notify({
+                      title: `${formatDzd(amount)} credited`,
+                      description: "Simulated Chargily Pay V2 receipt added to ledger.",
+                      variant: "success",
+                    });
+                  }}
+                >
+                  <CreditCard className="h-4 w-4" />
+                  Confirm {formatDzd(amount)}
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {/* Balance + persona caps */}
+      <div className="grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">
+        <section className="rounded-2xl border border-line bg-obsidian text-obsidian-ink p-6 flex flex-col justify-between gap-6">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[#9ba8a0]">
+              <Wallet className="h-4 w-4 text-[#e88b69]" />
+              Global balance (g_balance)
+            </span>
+            <Badge tone="obsidian">Creator Plan</Badge>
+          </div>
+          <div>
+            <p className="font-display text-[44px] font-semibold tracking-[-0.04em] leading-none">
+              {formatDzd(data.user.g_balance)}
+            </p>
+            <p className="mt-2 text-[13px] text-[#9ba8a0]">
+              Pay-as-you-go inference deductions capped per persona below.
+            </p>
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+          <h2 className="font-display text-[18px] font-semibold text-ink">
+            Per-persona spend caps
+          </h2>
+          <div className="space-y-3.5">
+            {data.personas.map((p) => {
+              const pct = Math.min(
+                100,
+                Math.round((p.consumption / Math.max(1, p.limit_balance)) * 100),
+              );
+              return (
+                <div key={p.id} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span dir="auto" className="font-medium text-ink">{p.name}</span>
+                    <span className="font-mono text-[12px] text-ink-muted">
+                      {formatDzd(p.consumption)} / {formatDzd(p.limit_balance)}
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-surface-2">
+                    <div
+                      className={cn(
+                        "h-full transition-all",
+                        pct >= 80 ? "bg-accent" : "bg-sage",
+                      )}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Plans */}
+      <section className="grid gap-4 lg:grid-cols-3">
+        {BILLING_PLANS.map((plan) => (
+          <div
+            key={plan.id}
+            className={cn(
+              "rounded-2xl border p-5 flex flex-col justify-between gap-5",
+              plan.recommended
+                ? "border-ink bg-surface shadow-[0_10px_34px_rgba(20,24,22,0.08)]"
+                : "border-line bg-surface/80",
+            )}
+          >
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-[20px] font-semibold text-ink">
+                  {plan.name}
+                </h3>
+                {plan.recommended && <Badge tone="accent">Current plan</Badge>}
+              </div>
+              <p className="font-display text-[32px] font-semibold tracking-[-0.03em] text-ink leading-none">
+                {plan.price_dzd === 0 ? "Free" : formatDzd(plan.price_dzd)}
+                {plan.price_dzd > 0 && (
+                  <span className="ml-1 font-sans text-[13px] font-normal text-ink-muted">
+                    /mo
+                  </span>
+                )}
+              </p>
+              <p className="text-[13px] text-ink-muted">{plan.tagline}</p>
+              <ul className="space-y-2 pt-2 text-[12.5px] text-ink">
+                {plan.highlights.map((item) => (
+                  <li key={item} className="flex items-start gap-2">
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sage" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <Button
+              variant={plan.recommended ? "secondary" : "outline"}
+              size="sm"
+              disabled={plan.recommended}
+              onClick={() =>
+                notify({
+                  title: `${plan.name} switch simulated`,
+                  description: "Chargily Pay V2 plan checkout pending backend route.",
+                  variant: "info",
+                })
+              }
+            >
+              {plan.recommended ? "Active" : `Select ${plan.name}`}
+            </Button>
+          </div>
+        ))}
+      </section>
+
+      {/* Ledger */}
+      <section className="rounded-2xl border border-line bg-surface overflow-hidden">
+        <div className="border-b border-line px-5 py-4">
+          <h2 className="font-display text-[18px] font-semibold text-ink">
+            Transaction ledger
+          </h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[600px] text-left text-[13px]">
+            <thead className="border-b border-line bg-paper font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-subtle">
+              <tr>
+                <th className="px-5 py-3">Description</th>
+                <th className="px-4 py-3">Provider</th>
+                <th className="px-4 py-3">Date</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-5 py-3 text-right">Amount</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {data.ledger.map((row) => (
+                <tr key={row.id}>
+                  <td className="px-5 py-3.5 font-medium text-ink">{row.label}</td>
+                  <td className="px-4 py-3.5 text-ink-muted">{row.provider}</td>
+                  <td className="px-4 py-3.5 font-mono text-[11.5px] text-ink-subtle">
+                    {formatRelativeTime(row.date)}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <Badge tone={row.status === "paid" ? "sage" : "brass"}>
+                      {row.status}
+                    </Badge>
+                  </td>
+                  <td
+                    className={cn(
+                      "px-5 py-3.5 text-right font-mono font-semibold",
+                      row.amount_dzd >= 0 ? "text-sage" : "text-ink",
+                    )}
+                  >
+                    {row.amount_dzd >= 0 ? "+" : ""}
+                    {formatDzd(row.amount_dzd)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

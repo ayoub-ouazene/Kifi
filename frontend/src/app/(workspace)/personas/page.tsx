@@ -1,0 +1,553 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/components/providers";
+import { useWorkspace } from "@/lib/store";
+import type { BehavioralRuleType, DarijaScript } from "@/lib/api/types";
+import { cn, formatDzd, formatRelativeTime } from "@/lib/utils";
+
+export default function PersonasPage() {
+  const {
+    data,
+    activePersonaId,
+    setActivePersonaId,
+    createPersona,
+    updatePersona,
+    deletePersona,
+    addBehavioralRule,
+    toggleBehavioralRule,
+    deleteBehavioralRule,
+  } = useWorkspace();
+  const { notify } = useToast();
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newDesc, setNewDesc] = useState("");
+  const [newScript, setNewScript] = useState<DarijaScript>("arabizi");
+  const [newLimit, setNewLimit] = useState("1500");
+
+  const [ruleType, setRuleType] = useState<BehavioralRuleType>("negative_constraint");
+  const [ruleText, setRuleText] = useState("");
+
+  const selected =
+    data.personas.find((p) => p.id === activePersonaId) ?? data.personas[0];
+
+  function handleCreatePersona(e: FormEvent) {
+    e.preventDefault();
+    if (newName.trim().length < 2) {
+      notify({
+        title: "Persona name required",
+        description: "Give your persona a clear label (e.g. Storefront Darija).",
+        variant: "error",
+      });
+      return;
+    }
+    const created = createPersona({
+      name: newName,
+      description: newDesc,
+      script_preference: newScript,
+      limit_balance: Math.max(0, Number(newLimit) || 1000),
+    });
+    setNewName("");
+    setNewDesc("");
+    setNewScript("arabizi");
+    setCreateOpen(false);
+    notify({
+      title: "Persona created",
+      description: `"${created.name}" starts in pending status until verified.`,
+      variant: "success",
+    });
+  }
+
+  function handleAddRule(e: FormEvent) {
+    e.preventDefault();
+    if (!selected || ruleText.trim().length < 6) return;
+    addBehavioralRule(selected.id, ruleType, ruleText);
+    setRuleText("");
+    notify({
+      title: "Behavioral rule added",
+      description:
+        ruleType === "negative_constraint"
+          ? "Saved as a negative prompt constraint."
+          : "Saved as a hardcoded escalation/routing rule.",
+      variant: "success",
+    });
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-subtle">
+            Voice & Guardrails
+          </p>
+          <h1 className="mt-1 font-display text-[30px] font-semibold tracking-[-0.03em] text-ink">
+            Personas & Style
+          </h1>
+          <p className="mt-1 text-[14px] text-ink-muted">
+            Status is strictly managed by server-side verification (<code className="font-mono text-[12px]">apply_verification()</code>) — never set manually.
+          </p>
+        </div>
+
+        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          <DialogTrigger asChild>
+            <Button size="sm">
+              <Plus className="h-4 w-4" />
+              New persona
+            </Button>
+          </DialogTrigger>
+          <DialogContent
+            title="Create persona"
+            description="New personas start as pending until at least 10 cleaned examples are indexed in Qdrant."
+          >
+            <form onSubmit={handleCreatePersona} className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="persona-name" className="text-[13px] font-medium text-ink">
+                  Persona name
+                </label>
+                <input
+                  id="persona-name"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  dir="auto"
+                  placeholder="e.g. Boutique El-Biar — Casual Arabizi"
+                  className="h-10 w-full rounded-xl border border-line-strong bg-paper px-3 text-[14px] focus:border-accent"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="persona-desc" className="text-[13px] font-medium text-ink">
+                  Tone description
+                </label>
+                <textarea
+                  id="persona-desc"
+                  rows={3}
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                  dir="auto"
+                  placeholder="Warm Algiers tone, short bubbles, light French mix..."
+                  className="w-full rounded-xl border border-line-strong bg-paper px-3 py-2 text-[13.5px] focus:border-accent"
+                />
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <span className="text-[13px] font-medium text-ink">Darija script</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["arabizi", "arabic"] as const).map((script) => (
+                      <button
+                        key={script}
+                        type="button"
+                        onClick={() => setNewScript(script)}
+                        className={cn(
+                          "rounded-xl border px-3 py-2 text-[13px] font-medium transition-colors cursor-pointer",
+                          newScript === script
+                            ? "border-ink bg-ink text-paper"
+                            : "border-line-strong bg-paper text-ink-muted hover:bg-surface-2",
+                        )}
+                      >
+                        {script === "arabizi" ? "Arabizi (3/7/9)" : "العربية (Arabic)"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="persona-limit" className="text-[13px] font-medium text-ink">
+                    Spend cap (DZD)
+                  </label>
+                  <input
+                    id="persona-limit"
+                    type="number"
+                    min={0}
+                    step={100}
+                    value={newLimit}
+                    onChange={(e) => setNewLimit(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-line-strong bg-paper px-3 font-mono text-[13.5px] focus:border-accent"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="ghost" onClick={() => setCreateOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit">Create persona</Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {/* Main split */}
+      <div className="grid gap-6 lg:grid-cols-[310px_1fr]">
+        {/* Persona list */}
+        <div className="space-y-2.5">
+          {data.personas.map((persona) => {
+            const active = persona.id === selected?.id;
+            return (
+              <button
+                key={persona.id}
+                type="button"
+                onClick={() => setActivePersonaId(persona.id)}
+                className={cn(
+                  "w-full rounded-2xl border p-4 text-left transition-colors cursor-pointer",
+                  active
+                    ? "border-ink bg-surface shadow-[0_6px_24px_rgba(20,24,22,0.06)]"
+                    : "border-line bg-surface/65 hover:border-line-strong",
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p dir="auto" className="text-[14px] font-semibold text-ink">
+                    {persona.name}
+                  </p>
+                  <Badge
+                    tone={
+                      persona.status === "ready"
+                        ? "sage"
+                        : persona.status === "indexing"
+                          ? "accent"
+                          : persona.status === "failed"
+                            ? "crimson"
+                            : "brass"
+                    }
+                  >
+                    {persona.status}
+                  </Badge>
+                </div>
+                <p className="mt-1.5 text-[12px] text-ink-muted">
+                  {persona.script_preference === "arabic" ? "Arabic script" : "Arabizi"} · {persona.indexed_examples} indexed examples
+                </p>
+                <div className="mt-2.5 flex items-center justify-between text-[11.5px] font-mono text-ink-subtle">
+                  <span>{formatDzd(persona.consumption)} / {formatDzd(persona.limit_balance)}</span>
+                  <span>{persona.behavioral_rules.length} rules</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Detail editor */}
+        {selected ? (
+          <div className="space-y-5">
+            {/* Core info */}
+            <section className="rounded-2xl border border-line bg-surface p-5 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 dir="auto" className="font-display text-[22px] font-semibold tracking-[-0.02em] text-ink">
+                      {selected.name}
+                    </h2>
+                    <Badge
+                      tone={
+                        selected.status === "ready"
+                          ? "sage"
+                          : selected.status === "indexing"
+                            ? "accent"
+                            : selected.status === "failed"
+                              ? "crimson"
+                              : "brass"
+                      }
+                    >
+                      Verification: {selected.status}
+                    </Badge>
+                  </div>
+                  <p dir="auto" className="text-[13.5px] leading-relaxed text-ink-muted">
+                    {selected.description ?? "No tone description set."}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2 rounded-full border border-line bg-paper px-3 py-1.5">
+                    <span className="text-[12px] text-ink-muted">Active</span>
+                    <Switch
+                      checked={selected.is_active}
+                      onCheckedChange={(checked) =>
+                        updatePersona(selected.id, { is_active: checked })
+                      }
+                      aria-label={`Toggle ${selected.name} active state`}
+                    />
+                  </div>
+                  {data.personas.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        deletePersona(selected.id);
+                        notify({
+                          title: "Persona deleted",
+                          description: `${selected.name} removed from mock workspace.`,
+                          variant: "info",
+                        });
+                      }}
+                      aria-label="Delete persona"
+                    >
+                      <Trash2 className="h-4 w-4 text-crimson" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Script selector */}
+              <div className="grid gap-4 sm:grid-cols-2 border-t border-line pt-4">
+                <div className="space-y-2">
+                  <p className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-subtle">
+                    Preferred Reply Script
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["arabizi", "arabic"] as const).map((script) => (
+                      <button
+                        key={script}
+                        type="button"
+                        onClick={() => {
+                          updatePersona(selected.id, { script_preference: script });
+                          notify({
+                            title: "Script updated",
+                            description: `Replies will default to ${script === "arabizi" ? "Arabizi (Latin + 3/7/9)" : "Arabic-script Darija"}.`,
+                            variant: "success",
+                          });
+                        }}
+                        className={cn(
+                          "rounded-xl border px-3 py-2 text-[13px] font-medium transition-colors cursor-pointer",
+                          selected.script_preference === script
+                            ? "border-accent bg-accent-soft text-accent-hover"
+                            : "border-line bg-paper text-ink-muted hover:bg-surface-2",
+                        )}
+                      >
+                        {script === "arabizi" ? "Arabizi · Slm khoya" : "العربية · سلام خويا"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <p className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-subtle">
+                    Learned Signature Phrases
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selected.sample_phrases.length > 0 ? (
+                      selected.sample_phrases.map((phrase) => (
+                        <span
+                          key={phrase}
+                          dir="auto"
+                          className="rounded-lg border border-line bg-paper px-2.5 py-1 text-[12.5px] text-ink"
+                        >
+                          {phrase}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-[12.5px] text-ink-subtle">
+                        Upload and index chats to extract your phrases.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Pre-Deployment Verification Report */}
+            <section className="rounded-2xl border border-line bg-surface p-5">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-accent" />
+                  <h3 className="font-display text-[17px] font-semibold text-ink">
+                    Pre-Deployment Verification Report
+                  </h3>
+                </div>
+                {selected.verification && (
+                  <span className="font-mono text-[11px] text-ink-subtle">
+                    Checked {formatRelativeTime(selected.verification.checked_at)}
+                  </span>
+                )}
+              </div>
+
+              {selected.verification ? (
+                <div
+                  className={cn(
+                    "rounded-xl border p-4",
+                    selected.verification.passed
+                      ? "border-[#bddacd] bg-sage-soft/65"
+                      : "border-[#e4cfa1] bg-brass-soft/80",
+                  )}
+                >
+                  <div className="flex items-start gap-3">
+                    {selected.verification.passed ? (
+                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-sage" />
+                    ) : (
+                      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-brass" />
+                    )}
+                    <div className="space-y-1.5">
+                      <p className="text-[14px] font-semibold text-ink">
+                        {selected.verification.passed
+                          ? `Ready for live deployment — ${selected.verification.indexed_examples} examples verified`
+                          : "Verification failed — blocked from live channels"}
+                      </p>
+                      {selected.verification.failures.length > 0 ? (
+                        <ul className="list-disc pl-5 text-[13px] text-ink-muted space-y-1">
+                          {selected.verification.failures.map((f) => (
+                            <li key={f}>{f}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-[13px] text-ink-muted">
+                          Qdrant collection <code className="font-mono text-[12px]">kifi_message_chunks</code> passed minimum count (10+ examples) and tenant filter integrity.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-line-strong bg-paper px-4 py-5 text-[13px] text-ink-muted">
+                  Indexing is still in progress or has not run yet. Once you push cleaned conversations from Chat Ingestion, this panel populates automatically with <code className="font-mono text-[12px]">AgentVerificationResult</code>.
+                </div>
+              )}
+            </section>
+
+            {/* Privacy Guard */}
+            <section className="rounded-2xl border border-line bg-surface p-5 space-y-3.5">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-sage" />
+                <h3 className="font-display text-[17px] font-semibold text-ink">
+                  Privacy Guard (Never Disclose)
+                </h3>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {(
+                  [
+                    ["hide_phone_numbers", "Personal phone numbers", "Scrub +213 / local digits"],
+                    ["hide_ccp_rib", "CCP & RIP banking details", "Block BaridiMob / account leaks"],
+                    ["hide_addresses", "Home & delivery addresses", "Prevent location disclosures"],
+                    ["hide_passwords", "Passwords, OTPs & tokens", "Escalate credential prompts"],
+                  ] as const
+                ).map(([key, title, desc]) => (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-line bg-paper px-3.5 py-3"
+                  >
+                    <div>
+                      <p className="text-[13px] font-semibold text-ink">{title}</p>
+                      <p className="text-[11.5px] text-ink-muted">{desc}</p>
+                    </div>
+                    <Switch
+                      checked={selected.privacy_guard[key]}
+                      onCheckedChange={(checked) =>
+                        updatePersona(selected.id, {
+                          privacy_guard: {
+                            ...selected.privacy_guard,
+                            [key]: checked,
+                          },
+                        })
+                      }
+                      aria-label={title}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Behavioral Rules Wizard */}
+            <section className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+              <div>
+                <h3 className="font-display text-[17px] font-semibold text-ink">
+                  Behavioral Rules (<code className="font-mono text-[14px]">behavioral_rules</code>)
+                </h3>
+                <p className="mt-0.5 text-[13px] text-ink-muted">
+                  Add explicit negative constraints (what Kifi must never do) or hardcoded escalation/reply rules.
+                </p>
+              </div>
+
+              <form onSubmit={handleAddRule} className="flex flex-col gap-2.5 sm:flex-row">
+                <select
+                  value={ruleType}
+                  onChange={(e) => setRuleType(e.target.value as BehavioralRuleType)}
+                  aria-label="Rule type"
+                  className="h-10 rounded-xl border border-line-strong bg-paper px-3 text-[13px] text-ink sm:w-[210px] focus:border-accent"
+                >
+                  <option value="negative_constraint">Negative constraint</option>
+                  <option value="hardcoded_rule">Hardcoded rule</option>
+                </select>
+                <input
+                  value={ruleText}
+                  onChange={(e) => setRuleText(e.target.value)}
+                  dir="auto"
+                  placeholder="e.g. Never quote wholesale prices without escalation..."
+                  className="h-10 flex-1 rounded-xl border border-line-strong bg-paper px-3 text-[13.5px] focus:border-accent"
+                />
+                <Button type="submit" size="md">
+                  <Plus className="h-4 w-4" />
+                  Add rule
+                </Button>
+              </form>
+
+              {selected.behavioral_rules.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-line-strong bg-paper px-4 py-6 text-center text-[13px] text-ink-muted">
+                  No custom behavioral rules yet.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {selected.behavioral_rules.map((rule) => (
+                    <li
+                      key={rule.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-paper px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <Badge
+                          tone={
+                            rule.rule_type === "negative_constraint"
+                              ? "crimson"
+                              : "accent"
+                          }
+                        >
+                          {rule.rule_type === "negative_constraint"
+                            ? "negative_constraint"
+                            : "hardcoded_rule"}
+                        </Badge>
+                        <p
+                          dir="auto"
+                          className={cn(
+                            "text-[13px]",
+                            rule.is_active ? "text-ink" : "text-ink-subtle line-through",
+                          )}
+                        >
+                          {rule.content}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          checked={rule.is_active}
+                          onCheckedChange={() =>
+                            toggleBehavioralRule(selected.id, rule.id)
+                          }
+                          aria-label="Toggle behavioral rule"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => deleteBehavioralRule(selected.id, rule.id)}
+                          className="rounded-lg p-1.5 text-ink-subtle hover:bg-surface-2 hover:text-crimson cursor-pointer"
+                          aria-label="Delete rule"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
