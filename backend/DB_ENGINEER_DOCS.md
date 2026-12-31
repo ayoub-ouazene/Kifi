@@ -11,6 +11,178 @@
 
 ---
 
+## Database Schema Overview & ER Graph (`backend/db/models.py`)
+
+Head Alembic revision: **`f3a5c7d9e1b2`** (`a1b2c3d4e5f6` → `6db3ce4499b5` → `c7e9a1b2d4f8` → `d1e2f3a4b5c6` → `e2f4a6b8c0d2` → `f3a5c7d9e1b2`).
+*(Neon deployment note: if Neon is still at `e2f4a6b8c0d2`, run `uv run alembic -c db/alembic.ini upgrade head` to create `behavioral_rules`.)*
+
+```mermaid
+erDiagram
+    users ||--o{ personas : "owns (CASCADE)"
+    users ||--o{ social_connections : "links (CASCADE)"
+    users ||--o{ telegram_link_tokens : "issues (CASCADE)"
+    users ||--o{ escalations : "workspace_id (CASCADE)"
+    users ||--o{ platform_auto_reply_settings : "configures (CASCADE)"
+    users ||--o{ contact_auto_reply_settings : "configures (CASCADE)"
+    users ||--o{ business_connections : "connects (CASCADE)"
+
+    personas ||--o{ behavioral_rules : "defines (CASCADE)"
+    personas ||--o{ accounts : "attaches (CASCADE)"
+    personas o|--o{ escalations : "persona_id (SET NULL)"
+
+    accounts ||--o{ data_warehouse : "stores cleaned (CASCADE)"
+
+    users {
+        uuid id PK
+        string email UK
+        string password_hash
+        enum auth_provider
+        string provider_user_id
+        numeric g_balance
+        bool is_premium
+        bool is_active
+        bigint telegram_chat_id UK
+        string telegram_username
+        bool global_auto_reply_paused
+    }
+
+    personas {
+        uuid id PK
+        uuid user_id FK
+        string name
+        text description
+        enum status
+        numeric limit_balance
+        numeric consumption
+        string api_key_hash UK
+        bool is_active
+    }
+
+    behavioral_rules {
+        uuid id PK
+        uuid persona_id FK
+        enum rule_type
+        text content
+        int priority
+        bool is_active
+    }
+
+    accounts {
+        uuid acc_id PK
+        uuid persona_id FK
+        enum source
+        string acc_name
+        string zip_path
+    }
+
+    data_warehouse {
+        bigint message_id PK
+        uuid acc_id FK
+        string conversation_id
+        string sender_name
+        bool is_from_user
+        text message
+        timestamptz sent_at
+        bool is_selected
+    }
+
+    social_connections {
+        uuid id PK
+        uuid user_id FK
+        enum provider
+        string external_user_id
+        text encrypted_session_string
+        text encrypted_access_token
+        text encrypted_refresh_token
+        enum status
+    }
+
+    telegram_link_tokens {
+        string token PK
+        uuid user_id FK
+        timestamptz expires_at
+        timestamptz used_at
+    }
+
+    escalations {
+        uuid id PK
+        uuid workspace_id FK
+        uuid persona_id FK
+        bigint owner_chat_id
+        string platform
+        string account_id
+        string contact_id
+        float confidence
+        text suggested_draft
+        string status
+        string resolved_action
+        bool auto_reply_decided
+        bool auto_reply_keep
+    }
+
+    platform_auto_reply_settings {
+        uuid workspace_id PK,FK
+        string platform PK
+        bool is_paused
+    }
+
+    contact_auto_reply_settings {
+        uuid workspace_id PK,FK
+        string platform PK
+        string contact_id PK
+        string wa_id
+        string display_name
+        string status
+        timestamptz paused_until
+    }
+
+    business_connections {
+        string business_connection_id PK
+        uuid workspace_id FK
+        bigint owner_user_id
+        bigint user_chat_id
+        bool is_enabled
+        bool can_reply
+        jsonb rights
+    }
+
+    processed_webhook_events {
+        string platform PK
+        string account_id PK
+        string message_id PK
+        timestamptz expires_at
+    }
+
+    processed_telegram_updates {
+        string bot_name PK
+        bigint update_id PK
+        timestamptz expires_at
+    }
+```
+
+### Summary of All 13 Application Tables (+ `alembic_version`)
+
+| Domain | Table | Primary Key | Role & Key Notes |
+|---|---|---|---|
+| **Core Tenant** | `users` | `id` (UUID) | Auth (`local`/`google`/`meta`), DZD wallet (`g_balance`), Telegram Escalation link (`telegram_chat_id`, `telegram_username`), and global kill-switch (`global_auto_reply_paused`). |
+| **Core Tenant** | `personas` | `id` (UUID) | AI persona per user (`uq_personas_user_name`), `status` (`pending` → `indexing` → `ready` / `failed`, gated by verification), spending cap (`limit_balance`), `consumption`, hashed Developer API key (`api_key_hash`). |
+| **Persona Rules** | `behavioral_rules` | `id` (UUID) | Per-persona `negative_constraint` or `hardcoded_rule` instructions with `priority` and `is_active` *(added in PR #28 / `f3a5c7d9e1b2`)*. |
+| **Ingestion** | `accounts` | `acc_id` (UUID) | Source account attached to a persona (`source` enum — legacy `reddit` still pending removal migration). |
+| **Ingestion** | `data_warehouse` | `message_id` (BIGINT) | Cleaned messages from ZIP/Telegram imports with `is_selected` toggle before pushing to Qdrant. |
+| **Credentials** | `social_connections` | `id` (UUID) | Encrypted persistent credentials (`encrypted_session_string` / OAuth tokens), unique `(user_id, provider, external_user_id)`. |
+| **Telegram Bot** | `telegram_link_tokens` | `token` (VARCHAR) | Short-lived one-time deep-link tokens for `/start <token>`. |
+| **Telegram Bot** | `escalations` | `id` (UUID) | Human-in-the-loop alert state (`pending`/`editing`/`resolved`), one-time resolution guard, and routing context (`platform`, `account_id`, `contact_id`, `suggested_draft`). |
+| **Auto-Reply Controls** | `platform_auto_reply_settings` | `(workspace_id, platform)` | Non-destructive Level-2 pause flag per platform (`telegram`, `instagram`, `messenger`, `whatsapp`). |
+| **Auto-Reply Controls** | `contact_auto_reply_settings` | `(workspace_id, platform, contact_id)` | Non-destructive Level-3 pause state (`active`/`paused_manual`/`paused_until`). Stores WhatsApp **BSUID** in `contact_id` with nullable `wa_id`. |
+| **Live Adapters** | `business_connections` | `business_connection_id` | Telegram **Kifi Auto-Reply** (Secretary Mode) connections, `rights` JSONB (Bot API 9.0+ `rights.can_reply`), indexed by `workspace_id` and `user_chat_id`. |
+| **Dedup (TTL)** | `processed_webhook_events` | `(platform, account_id, message_id)` | Meta webhook retry deduplication with `expires_at` index. |
+| **Dedup (TTL)** | `processed_telegram_updates` | `(bot_name, update_id)` | Telegram webhook retry deduplication (`escalation` / `business`) with `expires_at` index. |
+
+**Companion Vector Store (Qdrant — separate from PostgreSQL):**
+- Single shared collection **`kifi_message_chunks`** partitioned by tenant (`user_id` keyword index with `is_tenant=True`, per-tenant HNSW `payload_m=16, m=0`), storing `user_id`, `persona_id`, `source_platform`, `document_id`, `anchor_text`, `reply_text`, and context windows with deterministic `uuid5` point IDs. Default embedder: `81melody/algerianDeBERTa` (mean pooling, cosine distance).
+
+---
+
 ## Core Architecture & Data Flow
 
 1. **PostgreSQL schema hierarchy (`backend/db/models.py`):**
