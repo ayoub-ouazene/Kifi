@@ -14,7 +14,7 @@ import { PlatformIcon, platformTint } from "@/components/brand-mark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers";
-import { ACTIVE_PLATFORMS } from "@/lib/api/client";
+import { ACTIVE_PLATFORMS, USE_MOCKS } from "@/lib/api/client";
 import type { Platform } from "@/lib/api/types";
 import { useWorkspace } from "@/lib/store";
 import { cn, formatRelativeTime, platformLabel } from "@/lib/utils";
@@ -22,19 +22,23 @@ import { cn, formatRelativeTime, platformLabel } from "@/lib/utils";
 export default function IngestionPage() {
   const {
     data,
+    activePersonaId,
     toggleConversationSelected,
-    addMockZipConversations,
+    uploadZipFile,
     indexSelectedConversations,
   } = useWorkspace();
   const { notify } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [uploadPlatform, setUploadPlatform] = useState<Platform>("telegram");
+  const [ownerName, setOwnerName] = useState(data.user.name || "Ayoub");
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadWarnings, setUploadWarnings] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [platformFilter, setPlatformFilter] = useState<Platform | "all">("all");
+  const [indexing, setIndexing] = useState(false);
   const [lastIndexSummary, setLastIndexSummary] = useState<string | null>(null);
 
   const filtered = data.conversations.filter((conv) => {
@@ -44,6 +48,7 @@ export default function IngestionPage() {
     const matchesQuery =
       !q ||
       conv.participant_name.toLowerCase().includes(q) ||
+      conv.conversation_id.toLowerCase().includes(q) ||
       conv.preview_text.toLowerCase().includes(q);
     return matchesPlatform && matchesQuery;
   });
@@ -52,44 +57,51 @@ export default function IngestionPage() {
     (c) => c.is_selected && c.message_count >= 100,
   ).length;
 
-  function processZipFile(file: File | undefined) {
+  async function processZipFile(file: File | undefined) {
     if (!file) return;
     setUploadError(null);
+    setUploadWarnings([]);
     if (!file.name.toLowerCase().endsWith(".zip")) {
-      setUploadError("Only .zip chat exports are accepted (Telegram, WhatsApp, Instagram, or Messenger).");
+      setUploadError(
+        "Only .zip chat exports are accepted (Telegram, WhatsApp, Instagram, or Messenger).",
+      );
+      return;
+    }
+    if (!USE_MOCKS && !activePersonaId) {
+      setUploadError("Create or select a persona first before uploading a ZIP archive.");
       return;
     }
 
-    setProgress(12);
-    const tick1 = window.setTimeout(() => setProgress(48), 220);
-    const tick2 = window.setTimeout(() => setProgress(82), 480);
-    window.setTimeout(() => {
+    setProgress(30);
+    try {
+      const res = await uploadZipFile(
+        activePersonaId || "mock-persona",
+        ownerName.trim() || "Me",
+        file,
+        uploadPlatform,
+      );
       setProgress(100);
-      const mockMsgCount = file.size > 50_000 ? 284 : 76;
-      addMockZipConversations(uploadPlatform, file.name, mockMsgCount);
+      setUploadWarnings(res.warnings ?? []);
       notify({
-        title: "ZIP archive parsed into data_warehouse",
-        description:
-          mockMsgCount >= 100
-            ? `${file.name}: ${mockMsgCount} cleaned messages ready for selection.`
-            : `${file.name}: ${mockMsgCount} messages (below the 100-message filter threshold).`,
-        variant: mockMsgCount >= 100 ? "success" : "warning",
+        title: "ZIP archive processed",
+        description: `Saved ${res.conversations_saved} conversations (${res.messages_saved} cleaned messages) into data_warehouse.`,
+        variant: res.conversations_saved > 0 ? "success" : "warning",
       });
-      window.setTimeout(() => setProgress(null), 500);
-      window.clearTimeout(tick1);
-      window.clearTimeout(tick2);
-    }, 760);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "ZIP upload failed.");
+    } finally {
+      window.setTimeout(() => setProgress(null), 400);
+    }
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setDragging(false);
-    processZipFile(e.dataTransfer.files[0]);
+    void processZipFile(e.dataTransfer.files[0]);
   }
 
-  function handlePushToRag() {
-    const result = indexSelectedConversations();
-    if (result.conversations === 0) {
+  async function handlePushToRag() {
+    if (USE_MOCKS && selectedCount === 0) {
       notify({
         title: "Nothing eligible selected",
         description: "Select at least one conversation with 100+ cleaned messages.",
@@ -97,14 +109,33 @@ export default function IngestionPage() {
       });
       return;
     }
-    setLastIndexSummary(
-      `Simulated POST /rag/index: queued ${result.conversations} conversations (${result.messages} messages) for chunking into Qdrant.`,
-    );
-    notify({
-      title: "Indexing queued (mock mode)",
-      description: `${result.conversations} conversations sent to the RAG pipeline contract.`,
-      variant: "success",
-    });
+    setIndexing(true);
+    try {
+      const result = await indexSelectedConversations();
+      if (result.warnings?.length) {
+        setUploadWarnings(result.warnings);
+      }
+      const chunkNote =
+        result.chunks_created !== undefined
+          ? ` → ${result.chunks_created} chunks, ${result.vectors_upserted ?? 0} vectors (${result.persona_status ?? "pending"})`
+          : "";
+      setLastIndexSummary(
+        `POST /api/v1/integrations/rag/index: ${result.conversations} conversations (${result.messages} messages)${chunkNote}.`,
+      );
+      notify({
+        title: USE_MOCKS ? "Indexing queued (mock mode)" : "RAG indexing finished",
+        description: `${result.conversations} conversations processed.`,
+        variant: "success",
+      });
+    } catch (err) {
+      notify({
+        title: "RAG indexing failed",
+        description: err instanceof Error ? err.message : "Request failed",
+        variant: "error",
+      });
+    } finally {
+      setIndexing(false);
+    }
   }
 
   return (
@@ -114,7 +145,7 @@ export default function IngestionPage() {
           Training Pipeline
         </p>
         <h1 className="mt-1 font-display text-[30px] font-semibold tracking-[-0.03em] text-ink">
-          Chat Ingestion & Warehouse
+          Chat Ingestion &amp; Warehouse
         </h1>
         <p className="mt-1 text-[14px] text-ink-muted">
           Upload exported <code className="font-mono text-[12px]">.zip</code> chats, review cleaned counts in <code className="font-mono text-[12px]">data_warehouse</code>, then pick exactly which conversations teach your persona.
@@ -138,7 +169,14 @@ export default function IngestionPage() {
               Upload chat export (.zip)
             </h2>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={ownerName}
+              onChange={(e) => setOwnerName(e.target.value)}
+              placeholder="Your name in export"
+              aria-label="Your display name in the chat export"
+              className="h-8 rounded-lg border border-line-strong bg-paper px-2.5 text-[12px] w-40"
+            />
             {ACTIVE_PLATFORMS.map((platform) => (
               <button
                 key={platform}
@@ -186,21 +224,29 @@ export default function IngestionPage() {
             Drop your {platformLabel(uploadPlatform)} <code className="font-mono text-[13px]">.zip</code> archive here
           </p>
           <p className="mt-1 text-[12.5px] text-ink-muted max-w-md">
-            Or click to browse. Simulated locally in mock mode (<code className="font-mono text-[11.5px]">POST /zip/upload</code>). Sensitive phone numbers &amp; CCP patterns are filtered before storage.
+            {USE_MOCKS ? (
+              <>
+                Or click to browse. Simulated locally in mock mode (<code className="font-mono text-[11.5px]">POST /api/v1/integrations/zip/upload</code>).
+              </>
+            ) : (
+              <>
+                Uploads directly to <code className="font-mono text-[11.5px]">POST /api/v1/integrations/zip/upload</code> and saves cleaned messages to PostgreSQL.
+              </>
+            )}
           </p>
           <input
             ref={inputRef}
             type="file"
             accept=".zip,application/zip"
             className="hidden"
-            onChange={(e) => processZipFile(e.target.files?.[0])}
+            onChange={(e) => void processZipFile(e.target.files?.[0])}
           />
         </div>
 
         {progress !== null && (
           <div className="space-y-1.5">
             <div className="flex justify-between font-mono text-[11.5px] text-ink-muted">
-              <span>Parsing & cleaning archive…</span>
+              <span>Parsing &amp; cleaning archive…</span>
               <span>{progress}%</span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-surface-2">
@@ -209,6 +255,17 @@ export default function IngestionPage() {
                 style={{ width: `${progress}%` }}
               />
             </div>
+          </div>
+        )}
+
+        {uploadWarnings.length > 0 && (
+          <div className="rounded-xl border border-[#e4cfa1] bg-brass-soft/80 px-4 py-3 text-[12.5px] text-ink space-y-1">
+            {uploadWarnings.map((w) => (
+              <p key={w} className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brass" />
+                <span>{w}</span>
+              </p>
+            ))}
           </div>
         )}
 
@@ -257,9 +314,9 @@ export default function IngestionPage() {
                 </option>
               ))}
             </select>
-            <Button size="sm" onClick={handlePushToRag}>
+            <Button size="sm" disabled={indexing} onClick={() => void handlePushToRag()}>
               <Sparkles className="h-3.5 w-3.5" />
-              Push selected to Qdrant
+              {indexing ? "Indexing..." : "Push selected to Qdrant"}
             </Button>
           </div>
         </div>
@@ -298,7 +355,7 @@ export default function IngestionPage() {
                       <input
                         type="checkbox"
                         checked={conv.is_selected}
-                        onChange={() => toggleConversationSelected(conv.conversation_id)}
+                        onChange={() => void toggleConversationSelected(conv.conversation_id)}
                         aria-label={`Select conversation with ${conv.participant_name}`}
                         className="h-4 w-4 rounded accent-[#c4502a] cursor-pointer"
                       />

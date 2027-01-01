@@ -4,10 +4,29 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
+import {
+  ApiError,
+  USE_MOCKS,
+  createPersonaApi,
+  createRuleApi,
+  deletePersonaApi,
+  deleteRuleApi,
+  getMeApi,
+  indexRagApi,
+  listConversationsApi,
+  listPersonasApi,
+  logoutApi,
+  updatePersonaApi,
+  updateRuleApi,
+  updateSelectionApi,
+  uploadZipApi,
+  type BackendRagIndexResult,
+} from "./api/client";
 import { createInitialWorkspaceSnapshot } from "./api/mock-data";
 import type {
   BehavioralRule,
@@ -16,14 +35,20 @@ import type {
   DarijaScript,
   EscalationActionType,
   Persona,
+  PersonaStatus,
   Platform,
   WorkspaceSnapshot,
 } from "./api/types";
 
 interface WorkspaceContextValue {
   data: WorkspaceSnapshot;
+  loading: boolean;
+  authRequired: boolean;
+  apiError: string | null;
   activePersonaId: string;
   setActivePersonaId: (id: string) => void;
+  refreshWorkspace: () => Promise<void>;
+  logout: () => Promise<void>;
   setGlobalPaused: (paused: boolean) => void;
   setPlatformPaused: (platform: Platform, paused: boolean) => void;
   toggleContactPaused: (key: ContactKey) => void;
@@ -38,7 +63,7 @@ interface WorkspaceContextValue {
     description: string;
     script_preference: DarijaScript;
     limit_balance: number;
-  }) => Persona;
+  }) => Promise<Persona>;
   updatePersona: (
     id: string,
     patch: Partial<
@@ -47,18 +72,34 @@ interface WorkspaceContextValue {
         "name" | "description" | "script_preference" | "limit_balance" | "is_active" | "privacy_guard"
       >
     >,
-  ) => void;
-  deletePersona: (id: string) => void;
+  ) => Promise<void>;
+  deletePersona: (id: string) => Promise<void>;
   addBehavioralRule: (
     personaId: string,
     ruleType: BehavioralRuleType,
     content: string,
-  ) => void;
-  toggleBehavioralRule: (personaId: string, ruleId: string) => void;
-  deleteBehavioralRule: (personaId: string, ruleId: string) => void;
-  toggleConversationSelected: (conversationId: string) => void;
-  addMockZipConversations: (platform: Platform, fileName: string, count: number) => void;
-  indexSelectedConversations: () => { conversations: number; messages: number };
+  ) => Promise<void>;
+  toggleBehavioralRule: (personaId: string, ruleId: string) => Promise<void>;
+  deleteBehavioralRule: (personaId: string, ruleId: string) => Promise<void>;
+  toggleConversationSelected: (conversationId: string) => Promise<void>;
+  uploadZipFile: (
+    personaId: string,
+    ownerName: string,
+    file: File,
+    fallbackPlatform?: Platform,
+  ) => Promise<{
+    conversations_saved: number;
+    messages_saved: number;
+    warnings: string[];
+  }>;
+  indexSelectedConversations: () => Promise<{
+    conversations: number;
+    messages: number;
+    chunks_created?: number;
+    vectors_upserted?: number;
+    persona_status?: string | null;
+    warnings?: string[];
+  }>;
   createApiKey: (label: string, personaId: string) => { secret: string };
   revokeApiKey: (keyId: string) => void;
   topUpWallet: (amountDzd: number) => void;
@@ -68,13 +109,106 @@ interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
+function createEmptyLiveSnapshot(): WorkspaceSnapshot {
+  const seed = createInitialWorkspaceSnapshot();
+  return {
+    ...seed,
+    user: {
+      ...seed.user,
+      id: "",
+      email: null,
+      name: "Signing in...",
+      g_balance: 0,
+      is_premium: false,
+    },
+    personas: [],
+    conversations: [],
+  };
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<WorkspaceSnapshot>(() =>
-    createInitialWorkspaceSnapshot(),
+    USE_MOCKS ? createInitialWorkspaceSnapshot() : createEmptyLiveSnapshot(),
   );
+  const [loading, setLoading] = useState<boolean>(!USE_MOCKS);
+  const [authRequired, setAuthRequired] = useState<boolean>(false);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [activePersonaId, setActivePersonaId] = useState<string>(
-    "per-ayoub-arabizi",
+    USE_MOCKS ? "per-ayoub-arabizi" : "",
   );
+
+  const refreshWorkspace = useCallback(async () => {
+    if (USE_MOCKS) return;
+    setLoading(true);
+    setApiError(null);
+    try {
+      const [user, personas] = await Promise.all([
+        getMeApi(),
+        listPersonasApi(),
+      ]);
+      const chosenId = personas[0]?.id ?? "";
+      const conversations = chosenId
+        ? await listConversationsApi(chosenId).catch(() => [])
+        : [];
+
+      setData((prev) => ({
+        ...prev,
+        user,
+        personas,
+        conversations,
+        overview: { ...prev.overview, workspace_id: user.id },
+      }));
+      setActivePersonaId((curr) =>
+        curr && personas.some((p) => p.id === curr) ? curr : chosenId,
+      );
+      setAuthRequired(false);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthRequired(true);
+        setApiError("Please sign in to access your workspace.");
+      } else {
+        setApiError(
+          err instanceof Error
+            ? err.message
+            : "Could not reach backend API.",
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!USE_MOCKS) {
+      void refreshWorkspace();
+    }
+  }, [refreshWorkspace]);
+
+  useEffect(() => {
+    if (USE_MOCKS || !activePersonaId || authRequired) return;
+    let active = true;
+    listConversationsApi(activePersonaId)
+      .then((conversations) => {
+        if (active) {
+          setData((prev) => ({ ...prev, conversations }));
+        }
+      })
+      .catch(() => {
+        // Keep current conversations on transient fetch error.
+      });
+    return () => {
+      active = false;
+    };
+  }, [activePersonaId, authRequired]);
+
+  const logout = useCallback(async () => {
+    if (!USE_MOCKS) {
+      await logoutApi();
+      setAuthRequired(true);
+      setData(createEmptyLiveSnapshot());
+      setActivePersonaId("");
+    }
+  }, []);
 
   const setGlobalPaused = useCallback((paused: boolean) => {
     setData((prev) => ({
@@ -195,12 +329,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const createPersona = useCallback(
-    (input: {
+    async (input: {
       name: string;
       description: string;
       script_preference: DarijaScript;
       limit_balance: number;
-    }): Persona => {
+    }): Promise<Persona> => {
+      if (!USE_MOCKS) {
+        const created = await createPersonaApi({
+          name: input.name.trim(),
+          description: input.description.trim() || null,
+          limit_balance: input.limit_balance,
+        });
+        const merged: Persona = {
+          ...created,
+          script_preference: input.script_preference,
+        };
+        setData((prev) => ({ ...prev, personas: [merged, ...prev.personas] }));
+        setActivePersonaId(merged.id);
+        return merged;
+      }
+
       const nowIso = new Date().toISOString();
       const created: Persona = {
         id: `per-${Date.now()}`,
@@ -233,7 +382,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const updatePersona = useCallback(
-    (
+    async (
       id: string,
       patch: Partial<
         Pick<
@@ -247,6 +396,41 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         >
       >,
     ) => {
+      if (!USE_MOCKS) {
+        const backendPatch: Partial<{
+          name: string;
+          description: string | null;
+          limit_balance: number;
+          is_active: boolean;
+        }> = {};
+        if (patch.name !== undefined) backendPatch.name = patch.name;
+        if (patch.description !== undefined)
+          backendPatch.description = patch.description;
+        if (patch.limit_balance !== undefined)
+          backendPatch.limit_balance = patch.limit_balance;
+        if (patch.is_active !== undefined)
+          backendPatch.is_active = patch.is_active;
+
+        const updated =
+          Object.keys(backendPatch).length > 0
+            ? await updatePersonaApi(id, backendPatch)
+            : null;
+        setData((prev) => ({
+          ...prev,
+          personas: prev.personas.map((p) =>
+            p.id === id
+              ? {
+                  ...(updated ?? p),
+                  script_preference: patch.script_preference ?? p.script_preference,
+                  privacy_guard: patch.privacy_guard ?? p.privacy_guard,
+                  verification: p.verification,
+                }
+              : p,
+          ),
+        }));
+        return;
+      }
+
       const nowIso = new Date().toISOString();
       setData((prev) => ({
         ...prev,
@@ -258,7 +442,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const deletePersona = useCallback((id: string) => {
+  const deletePersona = useCallback(async (id: string) => {
+    if (!USE_MOCKS) {
+      await deletePersonaApi(id);
+    }
     setData((prev) => ({
       ...prev,
       personas: prev.personas.filter((p) => p.id !== id),
@@ -266,7 +453,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const addBehavioralRule = useCallback(
-    (personaId: string, ruleType: BehavioralRuleType, content: string) => {
+    async (personaId: string, ruleType: BehavioralRuleType, content: string) => {
+      if (!USE_MOCKS) {
+        const created = await createRuleApi(personaId, ruleType, content.trim());
+        setData((prev) => ({
+          ...prev,
+          personas: prev.personas.map((p) =>
+            p.id === personaId
+              ? { ...p, behavioral_rules: [...p.behavioral_rules, created] }
+              : p,
+          ),
+        }));
+        return;
+      }
+
       const nowIso = new Date().toISOString();
       const newRule: BehavioralRule = {
         id: `rule-${Date.now()}`,
@@ -290,56 +490,119 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const toggleBehavioralRule = useCallback((personaId: string, ruleId: string) => {
-    setData((prev) => ({
-      ...prev,
-      personas: prev.personas.map((p) =>
-        p.id === personaId
-          ? {
-              ...p,
-              behavioral_rules: p.behavioral_rules.map((r) =>
-                r.id === ruleId ? { ...r, is_active: !r.is_active } : r,
-              ),
-            }
-          : p,
-      ),
-    }));
-  }, []);
+  const toggleBehavioralRule = useCallback(
+    async (personaId: string, ruleId: string) => {
+      if (!USE_MOCKS) {
+        const persona = data.personas.find((p) => p.id === personaId);
+        const rule = persona?.behavioral_rules.find((r) => r.id === ruleId);
+        if (!rule) return;
+        const updated = await updateRuleApi(personaId, ruleId, {
+          is_active: !rule.is_active,
+        });
+        setData((prev) => ({
+          ...prev,
+          personas: prev.personas.map((p) =>
+            p.id === personaId
+              ? {
+                  ...p,
+                  behavioral_rules: p.behavioral_rules.map((r) =>
+                    r.id === ruleId ? updated : r,
+                  ),
+                }
+              : p,
+          ),
+        }));
+        return;
+      }
 
-  const deleteBehavioralRule = useCallback((personaId: string, ruleId: string) => {
-    setData((prev) => ({
-      ...prev,
-      personas: prev.personas.map((p) =>
-        p.id === personaId
-          ? {
-              ...p,
-              behavioral_rules: p.behavioral_rules.filter((r) => r.id !== ruleId),
-            }
-          : p,
-      ),
-    }));
-  }, []);
+      setData((prev) => ({
+        ...prev,
+        personas: prev.personas.map((p) =>
+          p.id === personaId
+            ? {
+                ...p,
+                behavioral_rules: p.behavioral_rules.map((r) =>
+                  r.id === ruleId ? { ...r, is_active: !r.is_active } : r,
+                ),
+              }
+            : p,
+        ),
+      }));
+    },
+    [data.personas],
+  );
 
-  const toggleConversationSelected = useCallback((conversationId: string) => {
-    setData((prev) => ({
-      ...prev,
-      conversations: prev.conversations.map((c) =>
-        c.conversation_id === conversationId
-          ? { ...c, is_selected: !c.is_selected }
-          : c,
-      ),
-    }));
-  }, []);
+  const deleteBehavioralRule = useCallback(
+    async (personaId: string, ruleId: string) => {
+      if (!USE_MOCKS) {
+        await deleteRuleApi(personaId, ruleId);
+      }
+      setData((prev) => ({
+        ...prev,
+        personas: prev.personas.map((p) =>
+          p.id === personaId
+            ? {
+                ...p,
+                behavioral_rules: p.behavioral_rules.filter((r) => r.id !== ruleId),
+              }
+            : p,
+        ),
+      }));
+    },
+    [],
+  );
 
-  const addMockZipConversations = useCallback(
-    (platform: Platform, fileName: string, count: number) => {
+  const toggleConversationSelected = useCallback(
+    async (conversationId: string) => {
+      const target = data.conversations.find(
+        (c) => c.conversation_id === conversationId,
+      );
+      if (!target) return;
+      const nextSelected = !target.is_selected;
+
+      if (!USE_MOCKS && activePersonaId) {
+        await updateSelectionApi(activePersonaId, [conversationId], nextSelected);
+      }
+
+      setData((prev) => ({
+        ...prev,
+        conversations: prev.conversations.map((c) =>
+          c.conversation_id === conversationId
+            ? { ...c, is_selected: nextSelected }
+            : c,
+        ),
+      }));
+    },
+    [activePersonaId, data.conversations],
+  );
+
+  const uploadZipFile = useCallback(
+    async (
+      personaId: string,
+      ownerName: string,
+      file: File,
+      fallbackPlatform: Platform = "telegram",
+    ) => {
+      if (!USE_MOCKS) {
+        const res = await uploadZipApi(personaId, ownerName, file);
+        const refreshed = await listConversationsApi(personaId);
+        setData((prev) => ({ ...prev, conversations: refreshed }));
+        return {
+          conversations_saved: res.conversations_saved,
+          messages_saved: res.messages_saved,
+          warnings: res.warnings ?? [],
+        };
+      }
+
       const nowIso = new Date().toISOString();
-      const label = fileName.replace(/\.zip$/i, "").slice(0, 28) || "Archive import";
+      const label =
+        file.name.replace(/\.zip$/i, "").slice(0, 28) || "Archive import";
+      const count = file.size > 50_000 ? 284 : 76;
       setData((prev) => ({
         ...prev,
         conversations: [
           {
-            platform,
+            platform: fallbackPlatform,
             conversation_id: `zip_${Date.now()}`,
             participant_name: `${label} (parsed)`,
             message_count: count,
@@ -354,17 +617,60 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           ...prev.conversations,
         ],
       }));
+      return {
+        conversations_saved: count >= 100 ? 1 : 0,
+        messages_saved: count >= 100 ? count : 0,
+        warnings:
+          count < 100
+            ? [
+                `Skipped '${label}' (${count} messages): minimum 100 messages required for style training.`,
+              ]
+            : [],
+      };
     },
     [],
   );
 
-  const indexSelectedConversations = useCallback(() => {
+  const indexSelectedConversations = useCallback(async () => {
+    if (!USE_MOCKS && activePersonaId) {
+      const res: BackendRagIndexResult = await indexRagApi(activePersonaId);
+      let refreshedPersonas: Persona[] | null = null;
+      try {
+        refreshedPersonas = await listPersonasApi();
+      } catch {
+        refreshedPersonas = null;
+      }
+      setData((prev) => ({
+        ...prev,
+        personas: (refreshedPersonas ?? prev.personas).map((p) =>
+          p.id === activePersonaId
+            ? {
+                ...p,
+                status: (res.persona_status as PersonaStatus) ?? p.status,
+                verification: res.verification ?? p.verification,
+                indexed_examples:
+                  res.verification?.indexed_examples ??
+                  (res.chunks_created ?? p.indexed_examples),
+              }
+            : p,
+        ),
+      }));
+      return {
+        conversations: res.conversations_indexed,
+        messages: res.messages_indexed,
+        chunks_created: res.chunks_created,
+        vectors_upserted: res.vectors_upserted,
+        persona_status: res.persona_status,
+        warnings: res.warnings,
+      };
+    }
+
     const selected = data.conversations.filter(
       (c) => c.is_selected && c.message_count >= 100,
     );
     const messages = selected.reduce((sum, c) => sum + c.message_count, 0);
     return { conversations: selected.length, messages };
-  }, [data.conversations]);
+  }, [activePersonaId, data.conversations]);
 
   const createApiKey = useCallback(
     (label: string, personaId: string) => {
@@ -454,8 +760,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       data,
+      loading,
+      authRequired,
+      apiError,
       activePersonaId,
       setActivePersonaId,
+      refreshWorkspace,
+      logout,
       setGlobalPaused,
       setPlatformPaused,
       toggleContactPaused,
@@ -468,7 +779,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       toggleBehavioralRule,
       deleteBehavioralRule,
       toggleConversationSelected,
-      addMockZipConversations,
+      uploadZipFile,
       indexSelectedConversations,
       createApiKey,
       revokeApiKey,
@@ -478,7 +789,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }),
     [
       data,
+      loading,
+      authRequired,
+      apiError,
       activePersonaId,
+      refreshWorkspace,
+      logout,
       setGlobalPaused,
       setPlatformPaused,
       toggleContactPaused,
@@ -491,7 +807,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       toggleBehavioralRule,
       deleteBehavioralRule,
       toggleConversationSelected,
-      addMockZipConversations,
+      uploadZipFile,
       indexSelectedConversations,
       createApiKey,
       revokeApiKey,

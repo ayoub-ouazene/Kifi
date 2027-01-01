@@ -41,7 +41,8 @@ frontend/src/
 ├── app/
 │   ├── page.tsx                       # Editorial Landing Page (burst simulator, channels, DZD pricing, FAQ)
 │   ├── login/page.tsx                 # Email + Google + Meta OAuth sign-in
-│   ├── signup/page.tsx                # Guided 4-step signup
+│   ├── signup/page.tsx                # Email + password registration
+│   ├── auth/complete/page.tsx         # OAuth callback completion (/me verification)
 │   ├── privacy/page.tsx               # Public Privacy Policy (pending legal review)
 │   ├── terms/page.tsx                 # Public Terms of Service (pending legal review)
 │   ├── data-deletion/page.tsx         # Public Data Deletion + Meta callback JSON spec
@@ -85,10 +86,10 @@ frontend/src/
 | Area | Route(s) | Status in Backend |
 | :--- | :--- | :--- |
 | Health | `GET /health` | Live |
-| Auth & OAuth | `POST /register`, `/login`, `/logout`, `GET /me`, `/auth/google/*`, `/auth/meta/*` | Live |
-| Personas & Rules | `POST/GET /personas`, `GET/PATCH/DELETE /personas/{id}`, `/personas/{id}/rules` | Live |
-| Ingestion & Warehouse | `POST /zip/upload`, `GET /conversations`, `PATCH /conversations/selection`, `POST /rag/index` | Live (adapter to `chunk_messages()` pending) |
-| Developer API | `POST /api/v1/agents/{persona_id}/generate-reply` | Live |
+| Auth & OAuth | `POST /register`, `/login`, `/logout`, `GET /me`, `/auth/google/login`, `/auth/meta/login` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
+| Personas & Rules | `POST/GET /personas`, `GET/PATCH/DELETE /personas/{id}`, `/personas/{id}/rules` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
+| Ingestion & Warehouse | `POST /api/v1/integrations/zip/upload` (`202` + `GET /jobs/{id}`), `GET /conversations`, `PATCH /conversations/selection`, `POST /rag/index` (`202` + `GET /jobs/{id}`) | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
+| Developer API | `POST /api/v1/agents/{persona_id}/generate-reply` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
 | Onboarding Specs | `GET /api/v1/integrations/onboarding-specs` | **To wire** (mirrored in `onboarding.ts`) |
 | Channels | `GET /channels`, connect/disconnect actions | **To wire** |
 | Auto-Reply Controls | `GET /controls`, `PATCH /controls/global`, `/controls/platform/{p}`, `/controls/contact` | **To wire** (`resolve_effective_status()` mirrored in `client.ts`) |
