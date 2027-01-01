@@ -7,6 +7,7 @@ import { ArrowRight, CheckCircle2, Lock, Mail, User } from "lucide-react";
 import { KifiLogo } from "@/components/brand-mark";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers";
+import { USE_MOCKS, registerApi } from "@/lib/api/client";
 
 const SETUP_STEPS = [
   {
@@ -40,7 +41,7 @@ export default function SignupPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     if (name.trim().length < 2) {
@@ -55,20 +56,36 @@ export default function SignupPage() {
       setError("Use at least 8 characters for your password.");
       return;
     }
+
     setSubmitting(true);
-    window.setTimeout(() => {
+    if (USE_MOCKS) {
+      window.setTimeout(() => {
+        notify({
+          title: "Account created (mock mode)",
+          description: "Next step: configure your first persona and upload a ZIP archive.",
+          variant: "success",
+        });
+        router.push("/personas");
+      }, 280);
+      return;
+    }
+
+    try {
+      await registerApi(email.trim(), password);
       notify({
-        title: "Account created (mock mode)",
-        description: "Next step: configure your first persona and upload a ZIP archive.",
+        title: "Account registered",
+        description: "Next step: create your first persona and upload a ZIP export.",
         variant: "success",
       });
       router.push("/personas");
-    }, 340);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Registration failed.");
+      setSubmitting(false);
+    }
   }
 
   return (
     <div className="min-h-dvh bg-paper text-ink grid lg:grid-cols-[0.95fr_1.05fr]">
-      {/* Left setup stepper */}
       <aside className="hidden lg:flex flex-col justify-between border-r border-line bg-surface-2/70 p-12 tile-grid-bg">
         <Link href="/" className="w-fit">
           <KifiLogo />
@@ -111,7 +128,6 @@ export default function SignupPage() {
         </p>
       </aside>
 
-      {/* Right form */}
       <main className="flex flex-col justify-between p-6 sm:p-10 lg:p-14">
         <div className="flex items-center justify-between">
           <Link href="/" className="lg:hidden">

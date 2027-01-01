@@ -2,9 +2,10 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  AlertTriangle,
   Bot,
   CreditCard,
   FileArchive,
@@ -12,6 +13,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Link2,
+  LogOut,
   Menu,
   PauseCircle,
   PlayCircle,
@@ -58,12 +60,17 @@ const NAV_GROUPS = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { notify } = useToast();
   const {
     data,
+    loading,
+    authRequired,
+    apiError,
     activePersonaId,
     setActivePersonaId,
     setGlobalPaused,
+    logout,
   } = useWorkspace();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -84,6 +91,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         : "Individually paused platforms and contacts remain paused.",
       variant: next ? "warning" : "success",
     });
+  }
+
+  async function handleLogout() {
+    await logout();
+    notify({ title: "Signed out", variant: "info" });
+    router.push("/login");
   }
 
   const sidebarContent = (
@@ -115,14 +128,19 @@ export function AppShell({ children }: { children: ReactNode }) {
             id="workspace-persona-switch"
             value={activePersonaId}
             onChange={(e) => setActivePersonaId(e.target.value)}
+            disabled={data.personas.length === 0}
             dir="auto"
             className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-[12.5px] font-medium text-ink focus:border-accent"
           >
-            {data.personas.map((persona) => (
-              <option key={persona.id} value={persona.id}>
-                {persona.name} ({persona.status})
-              </option>
-            ))}
+            {data.personas.length === 0 ? (
+              <option value="">No persona yet</option>
+            ) : (
+              data.personas.map((persona) => (
+                <option key={persona.id} value={persona.id}>
+                  {persona.name} ({persona.status})
+                </option>
+              ))
+            )}
           </select>
         </div>
 
@@ -209,11 +227,23 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="flex items-center justify-between px-1 text-[12px] text-ink-subtle">
           <div className="min-w-0">
             <p className="truncate font-medium text-ink">{data.user.name}</p>
-            <p className="truncate text-[11px]">{data.user.email}</p>
+            <p className="truncate text-[11px]">{data.user.email ?? "Guest session"}</p>
           </div>
-          <Link href="/privacy" className="text-[11px] hover:text-ink underline">
-            Legal
-          </Link>
+          {!USE_MOCKS ? (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-ink-muted hover:bg-surface-2 hover:text-ink cursor-pointer"
+              aria-label="Sign out"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Out
+            </button>
+          ) : (
+            <Link href="/privacy" className="text-[11px] hover:text-ink underline">
+              Legal
+            </Link>
+          )}
         </div>
       </div>
     </div>
@@ -253,12 +283,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Menu className="h-4 w-4" />
             </button>
             <div className="hidden sm:flex items-center gap-2">
-              {USE_MOCKS && (
-                <Badge tone="brass" className="font-mono text-[10.5px]">
-                  <Activity className="h-3 w-3" />
-                  Mock API Mode
-                </Badge>
-              )}
+              <Badge tone={USE_MOCKS ? "brass" : "sage"} className="font-mono text-[10.5px]">
+                <Activity className="h-3 w-3" />
+                {USE_MOCKS ? "Mock API Mode" : "Live FastAPI Mode"}
+              </Badge>
               <Badge tone={data.escalation_bot.linked ? "sage" : "neutral"}>
                 {data.escalation_bot.linked
                   ? "Escalation Bot Connected"
@@ -296,7 +324,39 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-[1280px] w-full mx-auto">
-          {children}
+          {!USE_MOCKS && authRequired && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e7bec2] bg-crimson-soft px-4 py-3 text-[13px] text-ink">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-crimson shrink-0" />
+                <span>Sign in to connect this workspace with your live FastAPI backend.</span>
+              </div>
+              <Link href="/login">
+                <Button size="sm">Sign in</Button>
+              </Link>
+            </div>
+          )}
+
+          {!USE_MOCKS && apiError && !authRequired && (
+            <div className="mb-5 flex items-center gap-2 rounded-2xl border border-[#e4cfa1] bg-brass-soft px-4 py-3 text-[13px] text-ink">
+              <AlertTriangle className="h-4 w-4 text-brass shrink-0" />
+              <span>Backend error: {apiError}</span>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="space-y-4 py-4">
+              <div className="h-7 w-56 rounded-lg skeleton-line" />
+              <div className="h-28 w-full rounded-2xl skeleton-line" />
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="h-24 rounded-2xl skeleton-line" />
+                <div className="h-24 rounded-2xl skeleton-line" />
+                <div className="h-24 rounded-2xl skeleton-line" />
+                <div className="h-24 rounded-2xl skeleton-line" />
+              </div>
+            </div>
+          ) : (
+            children
+          )}
         </main>
       </div>
     </div>

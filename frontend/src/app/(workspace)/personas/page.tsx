@@ -44,7 +44,7 @@ export default function PersonasPage() {
   const selected =
     data.personas.find((p) => p.id === activePersonaId) ?? data.personas[0];
 
-  function handleCreatePersona(e: FormEvent) {
+  async function handleCreatePersona(e: FormEvent) {
     e.preventDefault();
     if (newName.trim().length < 2) {
       notify({
@@ -54,36 +54,72 @@ export default function PersonasPage() {
       });
       return;
     }
-    const created = createPersona({
-      name: newName,
-      description: newDesc,
-      script_preference: newScript,
-      limit_balance: Math.max(0, Number(newLimit) || 1000),
-    });
-    setNewName("");
-    setNewDesc("");
-    setNewScript("arabizi");
-    setCreateOpen(false);
-    notify({
-      title: "Persona created",
-      description: `"${created.name}" starts in pending status until verified.`,
-      variant: "success",
-    });
+    try {
+      const created = await createPersona({
+        name: newName,
+        description: newDesc,
+        script_preference: newScript,
+        limit_balance: Math.max(0, Number(newLimit) || 1000),
+      });
+      setNewName("");
+      setNewDesc("");
+      setNewScript("arabizi");
+      setCreateOpen(false);
+      notify({
+        title: "Persona created",
+        description: `"${created.name}" starts in pending status until verified.`,
+        variant: "success",
+      });
+    } catch (err) {
+      notify({
+        title: "Could not create persona",
+        description: err instanceof Error ? err.message : "Request failed",
+        variant: "error",
+      });
+    }
   }
 
-  function handleAddRule(e: FormEvent) {
+  async function handleAddRule(e: FormEvent) {
     e.preventDefault();
     if (!selected || ruleText.trim().length < 6) return;
-    addBehavioralRule(selected.id, ruleType, ruleText);
-    setRuleText("");
-    notify({
-      title: "Behavioral rule added",
-      description:
-        ruleType === "negative_constraint"
-          ? "Saved as a negative prompt constraint."
-          : "Saved as a hardcoded escalation/routing rule.",
-      variant: "success",
-    });
+    try {
+      await addBehavioralRule(selected.id, ruleType, ruleText);
+      setRuleText("");
+      notify({
+        title: "Behavioral rule added",
+        description:
+          ruleType === "negative_constraint"
+            ? "Saved as a negative prompt constraint."
+            : "Saved as a hardcoded escalation/routing rule.",
+        variant: "success",
+      });
+    } catch (err) {
+      notify({
+        title: "Could not add rule",
+        description: err instanceof Error ? err.message : "Request failed",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handleUpdate(
+    id: string,
+    patch: Parameters<typeof updatePersona>[1],
+    toastTitle?: string,
+    toastDesc?: string,
+  ) {
+    try {
+      await updatePersona(id, patch);
+      if (toastTitle) {
+        notify({ title: toastTitle, description: toastDesc, variant: "success" });
+      }
+    } catch (err) {
+      notify({
+        title: "Update failed",
+        description: err instanceof Error ? err.message : "Request failed",
+        variant: "error",
+      });
+    }
   }
 
   return (
@@ -91,10 +127,10 @@ export default function PersonasPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-subtle">
-            Voice & Guardrails
+            Voice &amp; Guardrails
           </p>
           <h1 className="mt-1 font-display text-[30px] font-semibold tracking-[-0.03em] text-ink">
-            Personas & Style
+            Personas &amp; Style
           </h1>
           <p className="mt-1 text-[14px] text-ink-muted">
             Status is strictly managed by server-side verification (<code className="font-mono text-[12px]">apply_verification()</code>) — never set manually.
@@ -112,7 +148,7 @@ export default function PersonasPage() {
             title="Create persona"
             description="New personas start as pending until at least 10 cleaned examples are indexed in Qdrant."
           >
-            <form onSubmit={handleCreatePersona} className="space-y-4">
+            <form onSubmit={(e) => void handleCreatePersona(e)} className="space-y-4">
               <div className="space-y-1.5">
                 <label htmlFor="persona-name" className="text-[13px] font-medium text-ink">
                   Persona name
@@ -194,48 +230,54 @@ export default function PersonasPage() {
       <div className="grid gap-6 lg:grid-cols-[310px_1fr]">
         {/* Persona list */}
         <div className="space-y-2.5">
-          {data.personas.map((persona) => {
-            const active = persona.id === selected?.id;
-            return (
-              <button
-                key={persona.id}
-                type="button"
-                onClick={() => setActivePersonaId(persona.id)}
-                className={cn(
-                  "w-full rounded-2xl border p-4 text-left transition-colors cursor-pointer",
-                  active
-                    ? "border-ink bg-surface shadow-[0_6px_24px_rgba(20,24,22,0.06)]"
-                    : "border-line bg-surface/65 hover:border-line-strong",
-                )}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <p dir="auto" className="text-[14px] font-semibold text-ink">
-                    {persona.name}
+          {data.personas.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-line-strong bg-surface p-6 text-center text-[13px] text-ink-muted">
+              No personas found yet. Click <strong>New persona</strong> to create one.
+            </div>
+          ) : (
+            data.personas.map((persona) => {
+              const active = persona.id === selected?.id;
+              return (
+                <button
+                  key={persona.id}
+                  type="button"
+                  onClick={() => setActivePersonaId(persona.id)}
+                  className={cn(
+                    "w-full rounded-2xl border p-4 text-left transition-colors cursor-pointer",
+                    active
+                      ? "border-ink bg-surface shadow-[0_6px_24px_rgba(20,24,22,0.06)]"
+                      : "border-line bg-surface/65 hover:border-line-strong",
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p dir="auto" className="text-[14px] font-semibold text-ink">
+                      {persona.name}
+                    </p>
+                    <Badge
+                      tone={
+                        persona.status === "ready"
+                          ? "sage"
+                          : persona.status === "indexing"
+                            ? "accent"
+                            : persona.status === "failed"
+                              ? "crimson"
+                              : "brass"
+                      }
+                    >
+                      {persona.status}
+                    </Badge>
+                  </div>
+                  <p className="mt-1.5 text-[12px] text-ink-muted">
+                    {persona.script_preference === "arabic" ? "Arabic script" : "Arabizi"} · {persona.indexed_examples} indexed examples
                   </p>
-                  <Badge
-                    tone={
-                      persona.status === "ready"
-                        ? "sage"
-                        : persona.status === "indexing"
-                          ? "accent"
-                          : persona.status === "failed"
-                            ? "crimson"
-                            : "brass"
-                    }
-                  >
-                    {persona.status}
-                  </Badge>
-                </div>
-                <p className="mt-1.5 text-[12px] text-ink-muted">
-                  {persona.script_preference === "arabic" ? "Arabic script" : "Arabizi"} · {persona.indexed_examples} indexed examples
-                </p>
-                <div className="mt-2.5 flex items-center justify-between text-[11.5px] font-mono text-ink-subtle">
-                  <span>{formatDzd(persona.consumption)} / {formatDzd(persona.limit_balance)}</span>
-                  <span>{persona.behavioral_rules.length} rules</span>
-                </div>
-              </button>
-            );
-          })}
+                  <div className="mt-2.5 flex items-center justify-between text-[11.5px] font-mono text-ink-subtle">
+                    <span>{formatDzd(persona.consumption)} / {formatDzd(persona.limit_balance)}</span>
+                    <span>{persona.behavioral_rules.length} rules</span>
+                  </div>
+                </button>
+              );
+            })
+          )}
         </div>
 
         {/* Detail editor */}
@@ -274,7 +316,7 @@ export default function PersonasPage() {
                     <Switch
                       checked={selected.is_active}
                       onCheckedChange={(checked) =>
-                        updatePersona(selected.id, { is_active: checked })
+                        void handleUpdate(selected.id, { is_active: checked })
                       }
                       aria-label={`Toggle ${selected.name} active state`}
                     />
@@ -285,12 +327,13 @@ export default function PersonasPage() {
                       variant="ghost"
                       size="sm"
                       onClick={() => {
-                        deletePersona(selected.id);
-                        notify({
-                          title: "Persona deleted",
-                          description: `${selected.name} removed from mock workspace.`,
-                          variant: "info",
-                        });
+                        void deletePersona(selected.id).then(() =>
+                          notify({
+                            title: "Persona deleted",
+                            description: `${selected.name} removed.`,
+                            variant: "info",
+                          }),
+                        );
                       }}
                       aria-label="Delete persona"
                     >
@@ -311,14 +354,14 @@ export default function PersonasPage() {
                       <button
                         key={script}
                         type="button"
-                        onClick={() => {
-                          updatePersona(selected.id, { script_preference: script });
-                          notify({
-                            title: "Script updated",
-                            description: `Replies will default to ${script === "arabizi" ? "Arabizi (Latin + 3/7/9)" : "Arabic-script Darija"}.`,
-                            variant: "success",
-                          });
-                        }}
+                        onClick={() =>
+                          void handleUpdate(
+                            selected.id,
+                            { script_preference: script },
+                            "Script updated",
+                            `Replies will default to ${script === "arabizi" ? "Arabizi (Latin + 3/7/9)" : "Arabic-script Darija"}.`,
+                          )
+                        }
                         className={cn(
                           "rounded-xl border px-3 py-2 text-[13px] font-medium transition-colors cursor-pointer",
                           selected.script_preference === script
@@ -442,7 +485,7 @@ export default function PersonasPage() {
                     <Switch
                       checked={selected.privacy_guard[key]}
                       onCheckedChange={(checked) =>
-                        updatePersona(selected.id, {
+                        void handleUpdate(selected.id, {
                           privacy_guard: {
                             ...selected.privacy_guard,
                             [key]: checked,
@@ -467,7 +510,7 @@ export default function PersonasPage() {
                 </p>
               </div>
 
-              <form onSubmit={handleAddRule} className="flex flex-col gap-2.5 sm:flex-row">
+              <form onSubmit={(e) => void handleAddRule(e)} className="flex flex-col gap-2.5 sm:flex-row">
                 <select
                   value={ruleType}
                   onChange={(e) => setRuleType(e.target.value as BehavioralRuleType)}
@@ -527,13 +570,13 @@ export default function PersonasPage() {
                         <Switch
                           checked={rule.is_active}
                           onCheckedChange={() =>
-                            toggleBehavioralRule(selected.id, rule.id)
+                            void toggleBehavioralRule(selected.id, rule.id)
                           }
                           aria-label="Toggle behavioral rule"
                         />
                         <button
                           type="button"
-                          onClick={() => deleteBehavioralRule(selected.id, rule.id)}
+                          onClick={() => void deleteBehavioralRule(selected.id, rule.id)}
                           className="rounded-lg p-1.5 text-ink-subtle hover:bg-surface-2 hover:text-crimson cursor-pointer"
                           aria-label="Delete rule"
                         >

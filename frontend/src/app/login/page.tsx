@@ -8,41 +8,66 @@ import { KifiLogo } from "@/components/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/providers";
-import { USE_MOCKS } from "@/lib/api/client";
+import { API_BASE_URL, USE_MOCKS, loginApi } from "@/lib/api/client";
 
 export default function LoginPage() {
   const router = useRouter();
   const { notify } = useToast();
-  const [email, setEmail] = useState("ayoub@kifi.dz");
+  const [email, setEmail] = useState(USE_MOCKS ? "ayoub@kifi.dz" : "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     if (!email.trim() || !email.includes("@")) {
       setError("Enter a valid email address.");
       return;
     }
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
+    if (password.length < 1) {
+      setError("Enter your password.");
       return;
     }
+
     setSubmitting(true);
-    window.setTimeout(() => {
+    if (USE_MOCKS) {
+      if (password.length < 6) {
+        setError("Password must be at least 6 characters.");
+        setSubmitting(false);
+        return;
+      }
+      window.setTimeout(() => {
+        notify({
+          title: "Signed in to Kifi",
+          description: "Mock workspace loaded (NEXT_PUBLIC_USE_MOCKS=true).",
+          variant: "success",
+        });
+        router.push("/dashboard");
+      }, 280);
+      return;
+    }
+
+    try {
+      await loginApi(email.trim(), password);
       notify({
         title: "Signed in to Kifi",
-        description: USE_MOCKS
-          ? "Mock workspace loaded (NEXT_PUBLIC_USE_MOCKS=true)."
-          : "Session verified.",
+        description: "Authenticated against FastAPI backend.",
         variant: "success",
       });
       router.push("/dashboard");
-    }, 320);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Authentication failed.");
+      setSubmitting(false);
+    }
   }
 
   function handleOAuth(provider: "Google" | "Meta") {
+    if (!USE_MOCKS) {
+      const path = provider === "Google" ? "/auth/google/login" : "/auth/meta/login";
+      window.location.href = `${API_BASE_URL}${path}`;
+      return;
+    }
     notify({
       title: `${provider} OAuth simulated`,
       description:
@@ -51,12 +76,11 @@ export default function LoginPage() {
           : "Redirecting via GET /auth/meta/login (mock mode).",
       variant: "info",
     });
-    window.setTimeout(() => router.push("/dashboard"), 380);
+    window.setTimeout(() => router.push("/dashboard"), 320);
   }
 
   return (
     <div className="min-h-dvh bg-paper text-ink grid lg:grid-cols-[1.05fr_0.95fr]">
-      {/* Left editorial showcase */}
       <aside className="hidden lg:flex flex-col justify-between border-r border-line bg-obsidian text-obsidian-ink p-12 relative overflow-hidden">
         <div className="obsidian-grid-bg pointer-events-none absolute inset-0 opacity-50" aria-hidden="true" />
         <div className="relative z-10 flex items-center justify-between">
@@ -107,7 +131,6 @@ export default function LoginPage() {
         </div>
       </aside>
 
-      {/* Right form */}
       <main className="flex flex-col justify-between p-6 sm:p-10 lg:p-14">
         <div className="flex items-center justify-between">
           <Link href="/" className="lg:hidden">
@@ -134,9 +157,13 @@ export default function LoginPage() {
             </p>
           </div>
 
-          {USE_MOCKS && (
+          {USE_MOCKS ? (
             <div className="mb-5 rounded-xl border border-dashed border-line-strong bg-surface-2/70 px-3.5 py-2.5 text-[12px] text-ink-muted">
               Demo mode is enabled (<code className="font-mono text-ink">NEXT_PUBLIC_USE_MOCKS=true</code>). Enter any 6+ character password to explore the full workspace.
+            </div>
+          ) : (
+            <div className="mb-5 rounded-xl border border-[#bddacd] bg-sage-soft/65 px-3.5 py-2.5 text-[12px] text-ink-muted">
+              Connected to live FastAPI backend (<code className="font-mono text-ink">{API_BASE_URL}</code>).
             </div>
           )}
 

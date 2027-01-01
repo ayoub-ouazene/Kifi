@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import {
+  AlertTriangle,
   Bot,
   Code2,
   Send,
@@ -11,14 +12,14 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { simulatePlaygroundStream } from "@/lib/api/client";
+import { streamPlayground } from "@/lib/api/client";
 import type { DarijaScript, StreamEvent } from "@/lib/api/types";
 import { useWorkspace } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 interface ChatTurn {
   id: string;
-  role: "user" | "assistant" | "escalation";
+  role: "user" | "assistant" | "escalation" | "error";
   text: string;
   bubbles?: string[];
   reason?: string;
@@ -78,9 +79,11 @@ export default function PlaygroundPage() {
 
     const receivedBubbles: string[] = [];
     let latestConfidence: number | undefined;
-    let escalated = false;
+    let terminated = false;
 
-    for await (const event of simulatePlaygroundStream(trimmed, scriptOverride)) {
+    for await (const event of streamPlayground(trimmed, scriptOverride, {
+      personaId: activePersona?.id,
+    })) {
       setEvents((prev) => [event, ...prev].slice(0, 24));
       if (event.type === "token") {
         setStreamingText((prev) => prev + event.chunk);
@@ -88,7 +91,7 @@ export default function PlaygroundPage() {
         receivedBubbles.push(event.text);
         setStreamingText("");
       } else if (event.type === "escalate") {
-        escalated = true;
+        terminated = true;
         setTurns((prev) => [
           ...prev,
           {
@@ -100,12 +103,22 @@ export default function PlaygroundPage() {
             suggestedDraft: event.suggested_draft ?? null,
           },
         ]);
+      } else if (event.type === "error") {
+        terminated = true;
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: "error",
+            text: `[${event.code}] ${event.message}`,
+          },
+        ]);
       } else if (event.type === "done") {
         latestConfidence = event.confidence ?? undefined;
       }
     }
 
-    if (!escalated && receivedBubbles.length > 0) {
+    if (!terminated && receivedBubbles.length > 0) {
       setTurns((prev) => [
         ...prev,
         {
@@ -241,7 +254,7 @@ export default function PlaygroundPage() {
                   Send a Darija, Arabizi, or Arabic prompt
                 </p>
                 <p className="mt-1 text-[12.5px] text-ink-muted">
-                  Try the quick chips above to test financial & injection escalations.
+                  Try the quick chips above to test financial &amp; injection escalations.
                 </p>
               </div>
             )}
@@ -256,6 +269,16 @@ export default function PlaygroundPage() {
                     >
                       {turn.text}
                     </p>
+                  </div>
+                );
+              }
+              if (turn.role === "error") {
+                return (
+                  <div key={turn.id} className="flex justify-end">
+                    <div className="flex max-w-[88%] items-start gap-2 rounded-2xl border border-[#e7bec2] bg-crimson-soft px-4 py-2.5 text-[13px] text-crimson">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>{turn.text}</span>
+                    </div>
                   </div>
                 );
               }
@@ -373,7 +396,7 @@ export default function PlaygroundPage() {
                     key={idx}
                     className={cn(
                       "rounded-lg border p-2.5 overflow-x-auto leading-relaxed",
-                      evt.type === "escalate"
+                      evt.type === "escalate" || evt.type === "error"
                         ? "border-[#6b3438] bg-[#2a1719] text-[#f4b6ba]"
                         : evt.type === "done"
                           ? "border-[#2a5443] bg-[#162922] text-[#8ce0be]"
