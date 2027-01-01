@@ -201,17 +201,9 @@ def sanitize_request_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     for key, value in metadata.items():
         if len(clean) >= MAX_METADATA_KEYS:
             break
-        if (
-            not isinstance(key, str)
-            or not _METADATA_KEY_RE.match(key)
-            or key in RESERVED_METADATA_KEYS
-        ):
+        if not isinstance(key, str) or not _METADATA_KEY_RE.match(key) or key in RESERVED_METADATA_KEYS:
             continue
-        if (
-            isinstance(value, bool | int | float)
-            or isinstance(value, str)
-            and len(value) <= MAX_METADATA_VALUE_CHARS
-        ):
+        if isinstance(value, bool | int | float) or isinstance(value, str) and len(value) <= MAX_METADATA_VALUE_CHARS:
             clean[key] = value
     return clean
 
