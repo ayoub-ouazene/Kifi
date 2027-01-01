@@ -49,6 +49,12 @@ class Settings:
     Attributes:
         database_url: Async SQLAlchemy connection URL.
         redis_url: Redis connection URL for challenges, OAuth state, and tokens.
+            Empty when unset; local development may then use an in-memory store.
+        environment: Deployment environment name (development, test, staging,
+            production). The in-memory fallback is only allowed outside live
+            environments.
+        use_in_memory_state_store: Explicit local-development opt-in to use the
+            in-memory state store instead of connecting to ``redis_url``.
         jwt_secret_key: Secret key used to sign and verify JWT access tokens.
         jwt_algorithm: HMAC signing algorithm for JWTs.
         jwt_expire_minutes: Access token lifetime in minutes.
@@ -70,6 +76,8 @@ class Settings:
 
     database_url: str
     redis_url: str
+    environment: str
+    use_in_memory_state_store: bool
     jwt_secret_key: str
     jwt_algorithm: str
     jwt_expire_minutes: int
@@ -113,7 +121,14 @@ def get_settings() -> Settings:
             or os.getenv("DATABASE_URL")
             or "sqlite+aiosqlite:///:memory:"
         ),
-        redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+        redis_url=os.getenv("REDIS_URL", "").strip(),
+        environment=(
+            os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or "development"
+        ).strip(),
+        use_in_memory_state_store=_parse_bool(
+            os.getenv("USE_IN_MEMORY_STATE_STORE"),
+            default=False,
+        ),
         jwt_secret_key=os.getenv("JWT_SECRET_KEY", "").strip(),
         jwt_algorithm=jwt_algorithm,
         jwt_expire_minutes=_parse_int(os.getenv("JWT_EXPIRE_MINUTES"), 60),

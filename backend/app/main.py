@@ -13,7 +13,7 @@ from app.services.indexing_queue import (
     BackgroundTasksIndexingJobDispatcher,
     IndexingJobDispatcher,
 )
-from app.services.state_store import RedisStateStore, StateStore
+from app.services.state_store import StateStore, create_state_store
 from db.session import engine
 from rag_bridge import (
     RAGBridgeConfigError,
@@ -49,7 +49,11 @@ def create_app(
         owns_store = state_store is None
         owns_bridge = rag_bridge is None
         if getattr(application.state, "state_store", None) is None:
-            application.state.state_store = RedisStateStore(settings.redis_url)
+            application.state.state_store = create_state_store(
+                redis_url=settings.redis_url,
+                environment=settings.environment,
+                use_in_memory=settings.use_in_memory_state_store,
+            )
         if owns_bridge and not application.state.rag_bridge.is_connected:
             try:
                 await application.state.rag_bridge.connect()

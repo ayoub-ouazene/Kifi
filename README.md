@@ -27,6 +27,10 @@ Copy-Item backend/.env.example backend/.env
 
 Never commit `backend/.env` or provider secrets. The committed template is [backend/.env.example](backend/.env.example).
 
+### Redis for local development
+
+For local development, leave `REDIS_URL` unset (or set `USE_IN_MEMORY_STATE_STORE=true`) to use the in-memory state store without installing Redis or Docker. Shared dev, staging, and production environments must configure `ENVIRONMENT` (`staging`/`production`) and a hosted `REDIS_URL` such as `rediss://...`; the in-memory fallback is refused in live environments.
+
 ### Example usage
 
 ```python
