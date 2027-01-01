@@ -97,7 +97,11 @@ class GenerateReplyRequest(BaseModel):
             raise ValueError(
                 "Provide a non-empty 'message' or at least one item in 'messages'"
             )
-        if self.mode != "summarize" and self.messages and len(self.messages) > MAX_REPLY_MESSAGES:
+        if (
+            self.mode != "summarize"
+            and self.messages
+            and len(self.messages) > MAX_REPLY_MESSAGES
+        ):
             raise ValueError(
                 f"At most {MAX_REPLY_MESSAGES} messages per reply request; "
                 f"use mode='summarize' for up to {MAX_SUMMARIZE_MESSAGES}"

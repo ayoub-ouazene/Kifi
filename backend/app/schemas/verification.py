@@ -22,9 +22,15 @@ class AgentVerificationResult(BaseModel):
 
     passed: bool = Field(description="True only if every check passed.")
     status: Literal["ready", "failed"] = Field(description="Resulting persona status.")
-    failures: list[str] = Field(default_factory=list, description="Why the check failed.")
-    indexed_examples: int = Field(default=0, ge=0, description="Indexed exchanges available.")
-    checked_at: datetime = Field(default_factory=lambda: datetime.now(UTC), description="Check time (UTC).")
+    failures: list[str] = Field(
+        default_factory=list, description="Why the check failed."
+    )
+    indexed_examples: int = Field(
+        default=0, ge=0, description="Indexed exchanges available."
+    )
+    checked_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), description="Check time (UTC)."
+    )
 
     @model_validator(mode="after")
     def _consistent(self) -> "AgentVerificationResult":

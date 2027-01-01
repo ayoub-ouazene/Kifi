@@ -12,7 +12,14 @@ from app.services.developer_inference import normalize_and_debounce_turns
 
 
 def turns(n):
-    return [{"sender": f"member{i % 7}", "text": f"msg {i}", "timestamp": f"2026-12-06T09:{i % 60:02d}:00Z"} for i in range(n)]
+    return [
+        {
+            "sender": f"member{i % 7}",
+            "text": f"msg {i}",
+            "timestamp": f"2026-12-06T09:{i % 60:02d}:00Z",
+        }
+        for i in range(n)
+    ]
 
 
 def test_summarize_accepts_hundreds_of_messages():
@@ -23,7 +30,9 @@ def test_summarize_accepts_hundreds_of_messages():
 
 def test_summarize_has_an_upper_bound():
     with pytest.raises(ValidationError):
-        GenerateReplyRequest(messages=turns(MAX_SUMMARIZE_MESSAGES + 1), mode="summarize")
+        GenerateReplyRequest(
+            messages=turns(MAX_SUMMARIZE_MESSAGES + 1), mode="summarize"
+        )
 
 
 @pytest.mark.parametrize("mode", ["live_reply", "playground"])

@@ -46,7 +46,10 @@ async def session_factory():
 @pytest_asyncio.fixture
 async def persona(session_factory):
     async with session_factory() as session:
-        user = User(email=f"{uuid.uuid4().hex[:8]}@example.com", auth_provider=AuthProvider.local)
+        user = User(
+            email=f"{uuid.uuid4().hex[:8]}@example.com",
+            auth_provider=AuthProvider.local,
+        )
         session.add(user)
         await session.flush()
         persona = Persona(
@@ -62,7 +65,10 @@ async def persona(session_factory):
 async def _apply(session_factory, persona, result, user_id=None):
     async with session_factory() as session:
         return await apply_verification(
-            session, user_id=user_id or persona.user_id, persona_id=persona.id, result=result
+            session,
+            user_id=user_id or persona.user_id,
+            persona_id=persona.id,
+            result=result,
         )
 
 
@@ -80,7 +86,9 @@ async def test_failed_verification_does_not_mark_ready(session_factory, persona)
     assert updated.status is PersonaStatus.failed
 
 
-async def test_failed_reverification_takes_a_ready_persona_offline(session_factory, persona):
+async def test_failed_reverification_takes_a_ready_persona_offline(
+    session_factory, persona
+):
     await _apply(session_factory, persona, PASSED)
     updated = await _apply(session_factory, persona, FAILED)
     assert updated.status is PersonaStatus.failed
@@ -93,13 +101,18 @@ async def test_other_users_persona_is_not_touched(session_factory, persona):
         assert (await session.get(Persona, persona.id)).status is PersonaStatus.pending
 
 
-async def test_failed_persona_cannot_answer_and_passed_one_can(session_factory, persona, test_env):
+async def test_failed_persona_cannot_answer_and_passed_one_can(
+    session_factory, persona, test_env
+):
     settings = get_settings()
     await _apply(session_factory, persona, FAILED)
     async with session_factory() as session:
         with pytest.raises(AgentNotReadyError):
             await authorize_persona_access(
-                session=session, persona_id=persona.id, settings=settings, api_key=API_KEY
+                session=session,
+                persona_id=persona.id,
+                settings=settings,
+                api_key=API_KEY,
             )
 
     await _apply(session_factory, persona, PASSED)
