@@ -8,7 +8,7 @@ import { KifiLogo } from "@/components/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/providers";
-import { API_BASE_URL, USE_MOCKS, loginApi } from "@/lib/api/client";
+import { API_BASE_URL, USE_MOCKS, clearAccessToken, loginApi } from "@/lib/api/client";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -64,6 +64,7 @@ export default function LoginPage() {
 
   function handleOAuth(provider: "Google" | "Meta") {
     if (!USE_MOCKS) {
+      clearAccessToken();
       const path = provider === "Google" ? "/auth/google/login" : "/auth/meta/login";
       window.location.href = `${API_BASE_URL}${path}`;
       return;
