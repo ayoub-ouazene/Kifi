@@ -25,15 +25,16 @@ from app.dependencies import (
     get_app_settings,
     get_current_user,
     get_db,
+    get_indexing_dispatcher,
     get_session_factory,
     get_state_store,
 )
 from app.schemas.integrations import (
     ConversationSelectionRequest,
     ConversationSelectionResponse,
-    IngestQueuedResponse,
+    IndexingJobQueuedResponse,
+    IndexingJobResponse,
     RagIndexRequest,
-    RagIndexResponse,
     RedditIngestRequest,
     TelegramCancelCodeResponse,
     TelegramChallengeRequest,
@@ -45,15 +46,19 @@ from app.schemas.integrations import (
     TelegramVerifyCodeRequest,
     TelegramVerifyResponse,
     WarehouseConversationsResponse,
-    ZipUploadResponse,
+)
+from app.services import ingestion_bridge
+from app.services.indexing_queue import (
+    IndexingJobDispatcher,
+    IndexingJobNotFoundError,
+    JobHandler,
+    create_indexing_job,
+    get_indexing_job,
+    list_indexing_jobs,
 )
 from app.services.ingestion_bridge import (
     PersonaNotFoundError,
-    ingest_reddit_pms,
-    ingest_telegram_dialogs,
-    ingest_zip_archive,
     list_warehouse_conversations,
-    push_selected_to_rag,
     update_conversation_selection,
     verify_persona_ownership,
 )
@@ -68,7 +73,12 @@ from app.services.social_store import (
 )
 from app.services.state_store import StateStore
 from auth import generate_state, verify_state
-from db.models import SocialConnectionStatus, SocialProvider, User
+from db.models import (
+    IndexingJobType,
+    SocialConnectionStatus,
+    SocialProvider,
+    User,
+)
 from ingestion.zip_parser import (
     ArchiveTooLargeError,
     InvalidArchiveError,
@@ -160,6 +170,98 @@ def _map_integration_exception(exc: Exception) -> HTTPException:
     if isinstance(exc, (InvalidArchiveError, UnsupportedExportError, ZipParserError)):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     raise exc
+
+
+async def _enqueue_indexing_job(
+    *,
+    session: AsyncSession,
+    background_tasks: BackgroundTasks,
+    dispatcher: IndexingJobDispatcher,
+    session_factory: async_sessionmaker[AsyncSession],
+    user_id: uuid.UUID,
+    persona_id: uuid.UUID,
+    job_type: IndexingJobType,
+    platform: str | None,
+    items_total: int,
+    handler: JobHandler,
+) -> IndexingJobQueuedResponse:
+    """Persist a pending job and schedule its background handler.
+
+    Args:
+        session: Request-scoped async database session.
+        background_tasks: FastAPI background task collector.
+        dispatcher: Dispatcher that runs the worker after the response.
+        session_factory: Async session factory for background worker sessions.
+        user_id: UUID of the job owner.
+        persona_id: UUID of the target persona.
+        job_type: Kind of ingestion or indexing work.
+        platform: Optional source platform label.
+        items_total: Number of queued source items.
+        handler: Awaitable callable performing the actual work.
+
+    Returns:
+        A queued-job response containing the pollable job id and status.
+    """
+    job = await create_indexing_job(
+        session,
+        user_id=user_id,
+        persona_id=persona_id,
+        job_type=job_type,
+        platform=platform,
+        items_total=items_total,
+    )
+    dispatcher.dispatch(
+        background_tasks,
+        job_id=job.id,
+        handler=handler,
+        session_factory=session_factory,
+    )
+    return IndexingJobQueuedResponse(
+        job_id=job.id,
+        status=job.status,
+        job_type=job.job_type,
+        persona_id=job.persona_id,
+        platform=job.platform,
+        items_queued=job.items_total,
+    )
+
+
+@router.get("/jobs/{job_id}", response_model=IndexingJobResponse)
+async def get_indexing_job_route(
+    job_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> IndexingJobResponse:
+    """Poll the status and result of a user-owned indexing job."""
+    try:
+        job = await get_indexing_job(
+            session,
+            user_id=current_user.id,
+            job_id=job_id,
+        )
+    except IndexingJobNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    return IndexingJobResponse.model_validate(job)
+
+
+@router.get("/jobs", response_model=list[IndexingJobResponse])
+async def list_indexing_jobs_route(
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    persona_id: Annotated[uuid.UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+) -> list[IndexingJobResponse]:
+    """List indexing jobs owned by the authenticated user, newest first."""
+    jobs = await list_indexing_jobs(
+        session,
+        user_id=current_user.id,
+        persona_id=persona_id,
+        limit=limit,
+    )
+    return [IndexingJobResponse.model_validate(job) for job in jobs]
 
 
 @router.post("/telegram/send-code", response_model=TelegramSendCodeResponse)
@@ -402,7 +504,7 @@ async def telegram_dialogs(
 
 @router.post(
     "/telegram/ingest",
-    response_model=IngestQueuedResponse,
+    response_model=IndexingJobQueuedResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def telegram_ingest(
@@ -414,7 +516,8 @@ async def telegram_ingest(
         async_sessionmaker[AsyncSession], Depends(get_session_factory)
     ],
     settings: Annotated[Settings, Depends(get_app_settings)],
-) -> IngestQueuedResponse:
+    dispatcher: Annotated[IndexingJobDispatcher, Depends(get_indexing_dispatcher)],
+) -> IndexingJobQueuedResponse:
     """Queue Telegram history extraction, cleaning, and ``data_warehouse`` persistence."""
     try:
         await verify_persona_ownership(session, current_user.id, payload.persona_id)
@@ -426,21 +529,31 @@ async def telegram_ingest(
     except (PersonaNotFoundError, SocialConnectionNotFoundError) as exc:
         raise _map_integration_exception(exc) from exc
 
-    owner_name = user_info.get("username") or current_user.email or "owner"
-    background_tasks.add_task(
-        ingest_telegram_dialogs,
-        session_string=session_string,
+    owner_name = str(user_info.get("username") or current_user.email or "owner")
+    dialogs = [dialog.model_dump() for dialog in payload.dialogs]
+
+    async def _run_telegram_ingest() -> dict[str, Any]:
+        return await ingestion_bridge.ingest_telegram_dialogs(
+            session_string=session_string,
+            user_id=current_user.id,
+            persona_id=payload.persona_id,
+            owner_name=owner_name,
+            dialogs=dialogs,
+            limit=payload.limit,
+            session_factory=session_factory,
+        )
+
+    return await _enqueue_indexing_job(
+        session=session,
+        background_tasks=background_tasks,
+        dispatcher=dispatcher,
+        session_factory=session_factory,
         user_id=current_user.id,
         persona_id=payload.persona_id,
-        owner_name=str(owner_name),
-        dialogs=[dialog.model_dump() for dialog in payload.dialogs],
-        limit=payload.limit,
-        session_factory=session_factory,
-    )
-    return IngestQueuedResponse(
+        job_type=IndexingJobType.ingest_telegram,
         platform="telegram",
-        persona_id=payload.persona_id,
-        items_queued=len(payload.dialogs),
+        items_total=len(dialogs),
+        handler=_run_telegram_ingest,
     )
 
 
@@ -530,7 +643,7 @@ async def reddit_callback(
 
 @router.post(
     "/reddit/ingest",
-    response_model=IngestQueuedResponse,
+    response_model=IndexingJobQueuedResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def reddit_ingest(
@@ -542,7 +655,8 @@ async def reddit_ingest(
         async_sessionmaker[AsyncSession], Depends(get_session_factory)
     ],
     settings: Annotated[Settings, Depends(get_app_settings)],
-) -> IngestQueuedResponse:
+    dispatcher: Annotated[IndexingJobDispatcher, Depends(get_indexing_dispatcher)],
+) -> IndexingJobQueuedResponse:
     """Refresh Reddit token if expiring and queue PM extraction to ``data_warehouse``."""
     try:
         await verify_persona_ownership(session, current_user.id, payload.persona_id)
@@ -599,19 +713,28 @@ async def reddit_ingest(
         access_token = refreshed["access_token"]
 
     owner_username = str(profile.get("name") or current_user.email or "me")
-    background_tasks.add_task(
-        ingest_reddit_pms,
-        access_token=access_token,
+
+    async def _run_reddit_ingest() -> dict[str, Any]:
+        return await ingestion_bridge.ingest_reddit_pms(
+            access_token=access_token,
+            user_id=current_user.id,
+            persona_id=payload.persona_id,
+            owner_username=owner_username,
+            max_pages=payload.max_pages,
+            session_factory=session_factory,
+        )
+
+    return await _enqueue_indexing_job(
+        session=session,
+        background_tasks=background_tasks,
+        dispatcher=dispatcher,
+        session_factory=session_factory,
         user_id=current_user.id,
         persona_id=payload.persona_id,
-        owner_username=owner_username,
-        max_pages=payload.max_pages,
-        session_factory=session_factory,
-    )
-    return IngestQueuedResponse(
+        job_type=IndexingJobType.ingest_reddit,
         platform="reddit",
-        persona_id=payload.persona_id,
-        items_queued=payload.max_pages,
+        items_total=payload.max_pages,
+        handler=_run_reddit_ingest,
     )
 
 
@@ -635,28 +758,52 @@ async def _read_upload_with_limit(
     return b"".join(chunks)
 
 
-@router.post("/zip/upload", response_model=ZipUploadResponse)
+@router.post(
+    "/zip/upload",
+    response_model=IndexingJobQueuedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
 async def upload_zip_archive(
     persona_id: Annotated[uuid.UUID, Form()],
     owner_name: Annotated[str, Form(min_length=1, max_length=255)],
     file: Annotated[UploadFile, File()],
+    background_tasks: BackgroundTasks,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
-) -> ZipUploadResponse:
-    """Extract a social ZIP archive, run ``clean_messages()``, and store in ``data_warehouse``."""
+    session_factory: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_factory)
+    ],
+    dispatcher: Annotated[IndexingJobDispatcher, Depends(get_indexing_dispatcher)],
+) -> IndexingJobQueuedResponse:
+    """Queue extraction, cleaning, and ``data_warehouse`` storage for a ZIP archive."""
     try:
+        await verify_persona_ownership(session, current_user.id, persona_id)
         raw_bytes = await _read_upload_with_limit(file, MAX_ZIP_UPLOAD_BYTES)
-        result = await ingest_zip_archive(
-            session,
-            zip_bytes=raw_bytes,
-            user_id=current_user.id,
-            persona_id=persona_id,
-            owner_name=owner_name,
-        )
     except (PersonaNotFoundError, ZipParserError) as exc:
         raise _map_integration_exception(exc) from exc
 
-    return ZipUploadResponse(persona_id=persona_id, **result)
+    async def _run_zip_ingest() -> dict[str, Any]:
+        async with session_factory() as worker_session:
+            return await ingestion_bridge.ingest_zip_archive(
+                worker_session,
+                zip_bytes=raw_bytes,
+                user_id=current_user.id,
+                persona_id=persona_id,
+                owner_name=owner_name,
+            )
+
+    return await _enqueue_indexing_job(
+        session=session,
+        background_tasks=background_tasks,
+        dispatcher=dispatcher,
+        session_factory=session_factory,
+        user_id=current_user.id,
+        persona_id=persona_id,
+        job_type=IndexingJobType.ingest_zip,
+        platform=None,
+        items_total=1,
+        handler=_run_zip_ingest,
+    )
 
 
 @router.get("/conversations", response_model=WarehouseConversationsResponse)
@@ -709,25 +856,43 @@ async def patch_conversation_selection(
     )
 
 
-@router.post("/rag/index", response_model=RagIndexResponse)
+@router.post(
+    "/rag/index",
+    response_model=IndexingJobQueuedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
 async def index_selected_conversations(
     payload: RagIndexRequest,
+    background_tasks: BackgroundTasks,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
-) -> RagIndexResponse:
-    """Forward only ``is_selected=True`` conversations from ``data_warehouse`` to RAG."""
+    session_factory: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_factory)
+    ],
+    dispatcher: Annotated[IndexingJobDispatcher, Depends(get_indexing_dispatcher)],
+) -> IndexingJobQueuedResponse:
+    """Queue vector indexing for selected ``data_warehouse`` conversations."""
     try:
-        bundles = await push_selected_to_rag(
-            session,
-            user_id=current_user.id,
-            persona_id=payload.persona_id,
-        )
+        await verify_persona_ownership(session, current_user.id, payload.persona_id)
     except PersonaNotFoundError as exc:
         raise _map_integration_exception(exc) from exc
 
-    total_messages = sum(len(b["messages"]) for b in bundles)
-    return RagIndexResponse(
+    async def _run_rag_index() -> dict[str, Any]:
+        return await ingestion_bridge.index_selected_conversations(
+            user_id=current_user.id,
+            persona_id=payload.persona_id,
+            session_factory=session_factory,
+        )
+
+    return await _enqueue_indexing_job(
+        session=session,
+        background_tasks=background_tasks,
+        dispatcher=dispatcher,
+        session_factory=session_factory,
+        user_id=current_user.id,
         persona_id=payload.persona_id,
-        conversations_indexed=len(bundles),
-        messages_indexed=total_messages,
+        job_type=IndexingJobType.index_rag,
+        platform=None,
+        items_total=0,
+        handler=_run_rag_index,
     )

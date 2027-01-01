@@ -107,6 +107,38 @@ class PersonaStatus(str, enum.Enum):
     failed = "failed"
 
 
+class IndexingJobStatus(str, enum.Enum):
+    """Lifecycle state of an asynchronous ingestion or indexing job.
+
+    Attributes:
+        pending: Job is queued and waiting for a worker.
+        indexing: Worker is extracting, cleaning, or vector-indexing data.
+        ready: Job completed successfully.
+        failed: Job terminated with an error.
+    """
+
+    pending = "pending"
+    indexing = "indexing"
+    ready = "ready"
+    failed = "failed"
+
+
+class IndexingJobType(str, enum.Enum):
+    """Kinds of asynchronous indexing work managed by the worker queue.
+
+    Attributes:
+        ingest_telegram: Extract Telegram dialogs into ``data_warehouse``.
+        ingest_reddit: Extract Reddit PM threads into ``data_warehouse``.
+        ingest_zip: Parse and store an uploaded social export archive.
+        index_rag: Send selected conversations to the vector indexing pipeline.
+    """
+
+    ingest_telegram = "ingest_telegram"
+    ingest_reddit = "ingest_reddit"
+    ingest_zip = "ingest_zip"
+    index_rag = "index_rag"
+
+
 class SocialProvider(str, enum.Enum):
     """Connected social messaging platforms with persistent credentials.
 
@@ -375,6 +407,112 @@ class Persona(Base):
         return (
             f"<Persona id={self.id} name={self.name!r}"
             f" user_id={self.user_id} status={self.status}>"
+        )
+
+
+class IndexingJob(Base):
+    """Persisted status record for an asynchronous ingestion or indexing job.
+
+    Attributes:
+        id: UUID primary key exposed to clients for polling.
+        user_id: FK to ``users.id``; owner of the job.
+        persona_id: FK to ``personas.id``; persona being populated or indexed.
+        job_type: Kind of background work performed by the worker.
+        status: Current lifecycle state (pending, indexing, ready, failed).
+        platform: Optional source platform label (telegram, reddit, zip export).
+        items_total: Number of queued source items (dialogs, pages, archive).
+        result: JSON result summary populated after success.
+        error: Human-readable failure message populated after failure.
+        created_at: Row creation timestamp (UTC).
+        started_at: Timestamp when a worker began processing (UTC).
+        completed_at: Timestamp when the job reached ready or failed (UTC).
+        updated_at: Row last-update timestamp (UTC).
+    """
+
+    __tablename__ = "indexing_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    persona_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("personas.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    job_type: Mapped[IndexingJobType] = mapped_column(
+        Enum(
+            IndexingJobType,
+            name="indexing_job_type_enum",
+            validate_strings=True,
+        ),
+        nullable=False,
+    )
+    status: Mapped[IndexingJobStatus] = mapped_column(
+        Enum(
+            IndexingJobStatus,
+            name="indexing_job_status_enum",
+            validate_strings=True,
+        ),
+        nullable=False,
+        default=IndexingJobStatus.pending,
+    )
+    platform: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
+    items_total: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    result: Mapped[dict | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=True,
+    )
+    error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+    )
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+        onupdate=_now,
+    )
+
+    __table_args__ = (
+        Index("ix_indexing_jobs_user_id", "user_id"),
+        Index("ix_indexing_jobs_persona_id", "persona_id"),
+        Index("ix_indexing_jobs_status", "status"),
+    )
+
+    def __repr__(self) -> str:
+        """Return a developer-readable representation.
+
+        Returns:
+            String with job id, type, status, and persona id.
+        """
+        return (
+            f"<IndexingJob id={self.id} type={self.job_type}"
+            f" status={self.status} persona_id={self.persona_id}>"
         )
 
 

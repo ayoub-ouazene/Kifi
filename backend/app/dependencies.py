@@ -8,6 +8,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
+from app.services.indexing_queue import (
+    BackgroundTasksIndexingJobDispatcher,
+    IndexingJobDispatcher,
+)
 from app.services.security import (
     TokenValidationError,
     decode_access_token_payload,
@@ -20,6 +24,7 @@ from db.session import AsyncSessionLocal, get_session
 from rag_bridge import RAGWebSocketBridge
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+_default_indexing_dispatcher = BackgroundTasksIndexingJobDispatcher()
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
@@ -46,6 +51,21 @@ def get_state_store(request: Request) -> StateStore:
 def get_rag_bridge(request: Request) -> RAGWebSocketBridge:
     """Retrieve the shared RAG WebSocket bridge from ``app.state``."""
     return request.app.state.rag_bridge
+
+
+def get_indexing_dispatcher(request: Request) -> IndexingJobDispatcher:
+    """Retrieve the configured indexing job dispatcher from ``app.state``.
+
+    Args:
+        request: Incoming FastAPI request.
+
+    Returns:
+        The application's :class:`~app.services.indexing_queue.IndexingJobDispatcher`.
+    """
+    dispatcher = getattr(request.app.state, "indexing_dispatcher", None)
+    if dispatcher is None:
+        return _default_indexing_dispatcher
+    return dispatcher
 
 
 async def get_current_user(

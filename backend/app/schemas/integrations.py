@@ -2,9 +2,11 @@
 
 import uuid
 from datetime import datetime
+from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from db.models import IndexingJobStatus, IndexingJobType
 from integrations.schemas import TelegramDialog, TelegramUserInfo
 
 
@@ -99,13 +101,39 @@ class RedditIngestRequest(BaseModel):
     max_pages: int = Field(default=10, ge=1, le=50)
 
 
-class IngestQueuedResponse(BaseModel):
-    """Response returned when an async ingestion job is queued."""
+class IndexingJobQueuedResponse(BaseModel):
+    """Response returned immediately after an async ingestion/indexing job is queued."""
 
-    status: str = "queued"
-    platform: str
+    job_id: uuid.UUID
+    status: IndexingJobStatus = IndexingJobStatus.pending
+    job_type: IndexingJobType
     persona_id: uuid.UUID
-    items_queued: int
+    platform: str | None = None
+    items_queued: int = 0
+
+
+class IngestQueuedResponse(IndexingJobQueuedResponse):
+    """Backward-compatible queue response for ingestion endpoints."""
+
+
+class IndexingJobResponse(BaseModel):
+    """Polled status and result of an async ingestion or indexing job."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    persona_id: uuid.UUID
+    job_type: IndexingJobType
+    platform: str | None = None
+    status: IndexingJobStatus
+    items_total: int
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    updated_at: datetime
 
 
 class ZipUploadResponse(BaseModel):

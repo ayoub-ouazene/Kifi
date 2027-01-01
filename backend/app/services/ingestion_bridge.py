@@ -536,6 +536,42 @@ async def push_selected_to_rag(
     return rag_payloads
 
 
+async def index_selected_conversations(
+    *,
+    user_id: uuid.UUID,
+    persona_id: uuid.UUID,
+    session_factory: async_sessionmaker[AsyncSession] = AsyncSessionLocal,
+) -> dict[str, int]:
+    """Build the selected-conversation RAG indexing payload in a worker session.
+
+    Args:
+        user_id: UUID of the persona owner.
+        persona_id: UUID of the persona whose selected conversations are indexed.
+        session_factory: Async session factory for the background worker.
+
+    Returns:
+        Dictionary with ``conversations_indexed`` and ``messages_indexed``.
+    """
+    async with session_factory() as session:
+        bundles = await push_selected_to_rag(
+            session,
+            user_id=user_id,
+            persona_id=persona_id,
+        )
+
+    total_messages = sum(len(bundle["messages"]) for bundle in bundles)
+    logger.info(
+        "Indexed %d conversation(s) (%d messages) for persona %s",
+        len(bundles),
+        total_messages,
+        persona_id,
+    )
+    return {
+        "conversations_indexed": len(bundles),
+        "messages_indexed": total_messages,
+    }
+
+
 async def ingest_telegram_dialogs(
     *,
     session_string: str,

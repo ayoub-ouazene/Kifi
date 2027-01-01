@@ -52,6 +52,7 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
         "users",
         "personas",
         "behavioral_rules",
+        "indexing_jobs",
         "accounts",
         "data_warehouse",
         "social_connections",
@@ -70,7 +71,26 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     # 2. Verify Alembic detects zero schema drift against Base.metadata.
     command.check(cfg)
 
-    # 3. Downgrade one revision (drops behavioral_rules, keeps bot tables).
+    # 3. Downgrade one revision (drops indexing_jobs, keeps behavioral_rules).
+    command.downgrade(cfg, "-1")
+
+    sync_engine = create_engine(f"sqlite:///{db_file}")
+    tables_rev6 = set(inspect(sync_engine).get_table_names())
+    sync_engine.dispose()
+
+    assert "indexing_jobs" not in tables_rev6
+    assert {
+        "users",
+        "personas",
+        "behavioral_rules",
+        "accounts",
+        "data_warehouse",
+        "social_connections",
+        "escalations",
+        "business_connections",
+    } <= tables_rev6
+
+    # 4. Downgrade one more revision (drops behavioral_rules, keeps bot tables).
     command.downgrade(cfg, "-1")
 
     sync_engine = create_engine(f"sqlite:///{db_file}")
@@ -88,7 +108,7 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     } <= tables_rev5
     assert "behavioral_rules" not in tables_rev5
 
-    # 4. Downgrade one more revision (drops bot/adapter/dedup tables,
+    # 5. Downgrade one more revision (drops bot/adapter/dedup tables,
     #    keeps social_connections).
     command.downgrade(cfg, "-1")
 
@@ -107,7 +127,7 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     assert "business_connections" not in tables_rev4
     assert "processed_telegram_updates" not in tables_rev4
 
-    # 5. Downgrade one more revision (drops social_connections, keeps data_warehouse).
+    # 6. Downgrade one more revision (drops social_connections, keeps data_warehouse).
     command.downgrade(cfg, "-1")
 
     sync_engine = create_engine(f"sqlite:///{db_file}")
@@ -117,7 +137,7 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     assert {"users", "personas", "accounts", "data_warehouse"} <= tables_rev3
     assert "social_connections" not in tables_rev3
 
-    # 6. Downgrade one more revision (restores messages table name).
+    # 7. Downgrade one more revision (restores messages table name).
     command.downgrade(cfg, "-1")
 
     sync_engine = create_engine(f"sqlite:///{db_file}")
@@ -127,7 +147,7 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     assert {"users", "personas", "accounts", "messages"} <= tables_rev2
     assert "data_warehouse" not in tables_rev2
 
-    # 7. Re-upgrade to head, then downgrade all the way to base.
+    # 8. Re-upgrade to head, then downgrade all the way to base.
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "base")
 
@@ -140,6 +160,7 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
         "workspaces",
         "personas",
         "behavioral_rules",
+        "indexing_jobs",
         "accounts",
         "messages",
         "data_warehouse",
