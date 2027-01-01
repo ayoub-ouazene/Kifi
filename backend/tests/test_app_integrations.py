@@ -241,6 +241,16 @@ async def test_telegram_otp_resend_cancel_postgres_store_and_ingest(
         },
     )
     assert ingest_resp.status_code == 202
+    ingest_body = ingest_resp.json()
+    assert ingest_body["status"] == "pending"
+    assert ingest_body["job_type"] == "ingest_telegram"
+    job_resp = await client.get(
+        f"/api/v1/integrations/jobs/{ingest_body['job_id']}",
+        headers=headers,
+    )
+    assert job_resp.status_code == 200
+    assert job_resp.json()["status"] == "ready"
+    assert job_resp.json()["result"]["messages_saved"] == 120
     # Both group and broadcast channel (is_group=False, is_user=False) are skipped.
     assert fetched_calls == [101]
 
@@ -362,6 +372,14 @@ async def test_reddit_oauth_postgres_refresh_and_data_warehouse(api_ctx):
         json={"persona_id": str(persona_id), "max_pages": 2},
     )
     assert ingest_resp.status_code == 202
+    job_id = ingest_resp.json()["job_id"]
+    job_resp = await client.get(
+        f"/api/v1/integrations/jobs/{job_id}",
+        headers=headers,
+    )
+    assert job_resp.status_code == 200
+    assert job_resp.json()["status"] == "ready"
+    assert job_resp.json()["result"]["messages_saved"] == 110
 
     async with session_factory() as session:
         msg_count = await session.scalar(select(func.count(Message.message_id)))
@@ -402,11 +420,20 @@ async def test_zip_upload_selection_and_push_only_selected_to_rag(api_ctx):
         data={"persona_id": str(persona_id), "owner_name": "Me"},
         files={"file": ("export.zip", buf.getvalue(), "application/zip")},
     )
-    assert upload_resp.status_code == 200
-    up_body = upload_resp.json()
-    assert up_body["platform"] == "instagram"
-    assert up_body["conversations_saved"] == 2
-    assert up_body["messages_saved"] == 210
+    assert upload_resp.status_code == 202
+    upload_body = upload_resp.json()
+    assert upload_body["status"] == "pending"
+    assert upload_body["job_type"] == "ingest_zip"
+    upload_job = await client.get(
+        f"/api/v1/integrations/jobs/{upload_body['job_id']}",
+        headers=headers,
+    )
+    assert upload_job.status_code == 200
+    assert upload_job.json()["status"] == "ready"
+    up_result = upload_job.json()["result"]
+    assert up_result["platform"] == "instagram"
+    assert up_result["conversations_saved"] == 2
+    assert up_result["messages_saved"] == 210
 
     list_resp = await client.get(
         "/api/v1/integrations/conversations",
@@ -433,9 +460,15 @@ async def test_zip_upload_selection_and_push_only_selected_to_rag(api_ctx):
         headers=headers,
         json={"persona_id": str(persona_id)},
     )
-    assert rag_resp.status_code == 200
-    assert rag_resp.json()["conversations_indexed"] == 1
-    assert rag_resp.json()["messages_indexed"] == 105
+    assert rag_resp.status_code == 202
+    rag_job = await client.get(
+        f"/api/v1/integrations/jobs/{rag_resp.json()['job_id']}",
+        headers=headers,
+    )
+    assert rag_job.status_code == 200
+    assert rag_job.json()["status"] == "ready"
+    assert rag_job.json()["result"]["conversations_indexed"] == 1
+    assert rag_job.json()["result"]["messages_indexed"] == 105
 
 
 def test_ingestion_adapters_and_mojibake_metadata_preserved():

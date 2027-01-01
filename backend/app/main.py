@@ -9,6 +9,10 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.routers import agents, auth, health, integrations, personas
+from app.services.indexing_queue import (
+    BackgroundTasksIndexingJobDispatcher,
+    IndexingJobDispatcher,
+)
 from app.services.state_store import RedisStateStore, StateStore
 from db.session import engine
 from rag_bridge import (
@@ -23,6 +27,7 @@ logger = logging.getLogger(__name__)
 def create_app(
     state_store: StateStore | None = None,
     rag_bridge: RAGWebSocketBridge | None = None,
+    indexing_dispatcher: IndexingJobDispatcher | None = None,
 ) -> FastAPI:
     """Create and configure the Kifi FastAPI application.
 
@@ -31,6 +36,8 @@ def create_app(
             in-memory store in unit tests).
         rag_bridge: Optional custom :class:`~rag_bridge.RAGWebSocketBridge`
             instance (useful for injecting a test bridge).
+        indexing_dispatcher: Optional custom indexing job dispatcher. Defaults
+            to FastAPI ``BackgroundTasks`` execution.
 
     Returns:
         Configured :class:`fastapi.FastAPI` instance.
@@ -75,6 +82,11 @@ def create_app(
         application.state.state_store = state_store
     application.state.rag_bridge = (
         rag_bridge if rag_bridge is not None else RAGWebSocketBridge()
+    )
+    application.state.indexing_dispatcher = (
+        indexing_dispatcher
+        if indexing_dispatcher is not None
+        else BackgroundTasksIndexingJobDispatcher()
     )
 
     @application.exception_handler(Exception)
