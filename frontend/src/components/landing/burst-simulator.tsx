@@ -83,7 +83,7 @@ export function BurstSimulator() {
               </p>
               <p className="font-mono text-[11px] text-obsidian-muted">
                 {mode === "normal"
-                  ? "persona: ayoub_arabizi · 92% match"
+                  ? "Casual Arabizi · 92% confidence"
                   : "rule: never share CCP/RIP"}
               </p>
             </div>
@@ -100,7 +100,11 @@ export function BurstSimulator() {
         </div>
 
         {/* Interactive Mode Switcher */}
-        <div className="mt-3.5 grid grid-cols-2 rounded-xl border border-obsidian-line bg-obsidian-2 p-1">
+        <div
+          role="tablist"
+          aria-label="Reply simulation mode"
+          className="mt-3.5 grid grid-cols-2 rounded-xl border border-obsidian-line bg-obsidian-2 p-1"
+        >
           {(
             [
               { key: "normal", label: "Style Reply (92%)" },
@@ -111,7 +115,9 @@ export function BurstSimulator() {
             return (
               <button
                 key={tab.key}
+                role="tab"
                 type="button"
+                aria-selected={active}
                 onClick={() => setMode(tab.key)}
                 className={cn(
                   "relative rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors cursor-pointer",
@@ -262,7 +268,7 @@ export function BurstSimulator() {
         {/* Footer telemetry line */}
         <div className="mt-3 flex items-center justify-between px-1 font-mono text-[11px] text-obsidian-muted">
           <span>{mode === "normal" ? "debounced · 2 bubbles" : "fail-closed · zero leak"}</span>
-          <span>algerianDeBERTa + Qdrant</span>
+          <span>Kifi Darija Engine</span>
         </div>
       </div>
     </div>

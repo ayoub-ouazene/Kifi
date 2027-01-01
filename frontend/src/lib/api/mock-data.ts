@@ -495,21 +495,21 @@ export function createInitialWorkspaceSnapshot(): WorkspaceSnapshot {
     digests: [
       {
         id: "dig-1",
-        group_name: "ENSIA Capstone — Kifi Core",
+        group_name: "Algiers Dev & Ops Group",
         platform: "telegram",
         messages_scanned: 248,
         noise_filtered: 164,
         generated_at: hoursAgo(1),
         bullets: [
           {
-            text: "Agreed to freeze API route schemas tonight before connecting Next.js to live FastAPI.",
+            text: "Agreed to finalize the mobile responsive polish before weekend deployment.",
             source_tag: "Telegram · 21:14–21:42",
-            participants: ["Ayoub", "Chouaib", "Mouatez"],
+            participants: ["Ayoub", "Karim", "Yacine"],
           },
           {
-            text: "Confirmed Qdrant stays single-collection (kifi_message_chunks) with user_id tenant indexing.",
+            text: "Confirmed Darija and Arabic style checks both pass the 10-example verification threshold.",
             source_tag: "Telegram · 21:55",
-            participants: ["Moncef", "Ayoub"],
+            participants: ["Sarah", "Ayoub"],
           },
           {
             text: "WhatsApp Billing Hub card must be attached before crossing 1,000 free monthly service messages.",
@@ -517,9 +517,9 @@ export function createInitialWorkspaceSnapshot(): WorkspaceSnapshot {
             participants: ["Ayoub"],
           },
           {
-            text: "Need a real adapter between push_selected_to_rag() and chunk_messages() before Sprint 8.",
+            text: "Reminder to export WhatsApp backups without media so archive uploads stay under 100 MB.",
             source_tag: "Telegram · 22:21",
-            participants: ["Moncef", "Chouaib"],
+            participants: ["Karim", "Ayoub"],
           },
         ],
       },

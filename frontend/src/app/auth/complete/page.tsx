@@ -58,7 +58,7 @@ export default function OAuthCompletePage() {
             </h1>
             <p className="inline-flex items-center justify-center gap-1.5 text-[13px] text-ink-muted">
               <CheckCircle2 className="h-4 w-4 text-sage" />
-              Verifying session with FastAPI backend...
+              Verifying your workspace session...
             </p>
           </>
         )}

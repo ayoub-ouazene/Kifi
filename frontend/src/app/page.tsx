@@ -63,7 +63,7 @@ export default function LandingPage() {
             >
               <Badge tone="accent">Built for Algerian Darija, Arabizi &amp; Arabic</Badge>
               <span className="font-mono text-[11.5px] text-ink-subtle">
-                v0.7 · 4 live channels
+                Telegram · Instagram · Messenger · WhatsApp
               </span>
             </motion.div>
 
@@ -132,9 +132,9 @@ export default function LandingPage() {
                   </Button>
                 </Link>
               </MagneticButton>
-              <Link href="/dashboard">
+              <Link href="/login">
                 <Button variant="outline" size="lg">
-                  Explore live demo
+                  Open workspace
                   <ArrowUpRight className="h-4 w-4" />
                 </Button>
               </Link>
@@ -148,10 +148,10 @@ export default function LandingPage() {
             >
               <div>
                 <dt className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-ink-subtle">
-                  Dialect model
+                  Dialect engine
                 </dt>
                 <dd className="mt-1 text-[13.5px] font-semibold text-ink">
-                  algerianDeBERTa
+                  Algerian Darija AI
                 </dd>
               </div>
               <div>
@@ -424,7 +424,7 @@ export default function LandingPage() {
           </div>
         </div>
         <div className="border-t border-line px-5 py-4 text-center font-mono text-[11px] text-ink-subtle">
-          © {new Date().getFullYear()} Kifi · Crafted in Algiers · Legal routes live for Meta &amp; Telegram review
+          © {new Date().getFullYear()} Kifi · Crafted in Algiers · Privacy-first Darija AI
         </div>
       </footer>
     </div>

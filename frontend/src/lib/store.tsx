@@ -112,17 +112,41 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 function createEmptyLiveSnapshot(): WorkspaceSnapshot {
   const seed = createInitialWorkspaceSnapshot();
   return {
-    ...seed,
     user: {
       ...seed.user,
       id: "",
       email: null,
-      name: "Signing in...",
+      name: "",
       g_balance: 0,
       is_premium: false,
+      telegram_chat_id: null,
+      telegram_username: null,
+      global_auto_reply_paused: false,
     },
     personas: [],
     conversations: [],
+    channels: [],
+    escalation_bot: {
+      ...seed.escalation_bot,
+      linked: false,
+      telegram_username: null,
+      telegram_chat_id: null,
+    },
+    overview: {
+      workspace_id: "",
+      global_paused: false,
+      platform_paused: {
+        telegram: false,
+        instagram: false,
+        messenger: false,
+        whatsapp: false,
+      },
+      contacts: [],
+    },
+    escalations: [],
+    api_keys: [],
+    digests: [],
+    ledger: [],
   };
 }
 

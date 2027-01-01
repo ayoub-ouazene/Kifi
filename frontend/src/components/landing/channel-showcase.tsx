@@ -69,6 +69,7 @@ export function ChannelShowcase() {
       <AnimatePresence mode="wait">
         <motion.div
           key={spec.platform}
+          role="tabpanel"
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}

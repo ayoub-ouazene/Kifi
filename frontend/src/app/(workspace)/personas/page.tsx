@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/providers";
+import { USE_MOCKS } from "@/lib/api/client";
 import { useWorkspace } from "@/lib/store";
 import type { BehavioralRuleType, DarijaScript } from "@/lib/api/types";
 import { cn, formatDzd, formatRelativeTime } from "@/lib/utils";
@@ -40,6 +42,8 @@ export default function PersonasPage() {
 
   const [ruleType, setRuleType] = useState<BehavioralRuleType>("negative_constraint");
   const [ruleText, setRuleText] = useState("");
+  const [ruleError, setRuleError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const selected =
     data.personas.find((p) => p.id === activePersonaId) ?? data.personas[0];
@@ -81,7 +85,12 @@ export default function PersonasPage() {
 
   async function handleAddRule(e: FormEvent) {
     e.preventDefault();
-    if (!selected || ruleText.trim().length < 6) return;
+    if (!selected) return;
+    if (ruleText.trim().length < 6) {
+      setRuleError("Write at least 6 characters describing the rule.");
+      return;
+    }
+    setRuleError(null);
     try {
       await addBehavioralRule(selected.id, ruleType, ruleText);
       setRuleText("");
@@ -89,13 +98,56 @@ export default function PersonasPage() {
         title: "Behavioral rule added",
         description:
           ruleType === "negative_constraint"
-            ? "Saved as a negative prompt constraint."
-            : "Saved as a hardcoded escalation/routing rule.",
+            ? "Saved to guide what Kifi must avoid."
+            : "Saved as a strict reply instruction.",
         variant: "success",
       });
     } catch (err) {
       notify({
         title: "Could not add rule",
+        description: err instanceof Error ? err.message : "Request failed",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handleDeletePersona(id: string, name: string) {
+    try {
+      await deletePersona(id);
+      setConfirmDeleteId(null);
+      notify({
+        title: "Persona deleted",
+        description: `"${name}" was removed.`,
+        variant: "info",
+      });
+    } catch (err) {
+      notify({
+        title: "Could not delete persona",
+        description: err instanceof Error ? err.message : "Request failed",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handleToggleRule(personaId: string, ruleId: string) {
+    try {
+      await toggleBehavioralRule(personaId, ruleId);
+    } catch (err) {
+      notify({
+        title: "Could not toggle rule",
+        description: err instanceof Error ? err.message : "Request failed",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handleDeleteRule(personaId: string, ruleId: string) {
+    try {
+      await deleteBehavioralRule(personaId, ruleId);
+      notify({ title: "Rule removed", variant: "info" });
+    } catch (err) {
+      notify({
+        title: "Could not delete rule",
         description: err instanceof Error ? err.message : "Request failed",
         variant: "error",
       });
@@ -133,7 +185,7 @@ export default function PersonasPage() {
             Personas &amp; Style
           </h1>
           <p className="mt-1 text-[14px] text-ink-muted">
-            Status is strictly managed by server-side verification (<code className="font-mono text-[12px]">apply_verification()</code>) — never set manually.
+            Readiness status is updated automatically after indexing and verification checks pass — never changed manually.
           </p>
         </div>
 
@@ -227,7 +279,7 @@ export default function PersonasPage() {
       </div>
 
       {/* Main split */}
-      <div className="grid gap-6 lg:grid-cols-[310px_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[300px_1fr]">
         {/* Persona list */}
         <div className="space-y-2.5">
           {data.personas.length === 0 ? (
@@ -241,7 +293,10 @@ export default function PersonasPage() {
                 <button
                   key={persona.id}
                   type="button"
-                  onClick={() => setActivePersonaId(persona.id)}
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    setActivePersonaId(persona.id);
+                  }}
                   className={cn(
                     "w-full rounded-2xl border p-4 text-left transition-colors cursor-pointer",
                     active
@@ -250,7 +305,7 @@ export default function PersonasPage() {
                   )}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <p dir="auto" className="text-[14px] font-semibold text-ink">
+                    <p dir="auto" className="min-w-0 truncate text-[14px] font-semibold text-ink">
                       {persona.name}
                     </p>
                     <Badge
@@ -321,20 +376,31 @@ export default function PersonasPage() {
                       aria-label={`Toggle ${selected.name} active state`}
                     />
                   </div>
-                  {data.personas.length > 1 && (
+                  {confirmDeleteId === selected.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        onClick={() => void handleDeletePersona(selected.id, selected.name)}
+                      >
+                        Confirm delete
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => {
-                        void deletePersona(selected.id).then(() =>
-                          notify({
-                            title: "Persona deleted",
-                            description: `${selected.name} removed.`,
-                            variant: "info",
-                          }),
-                        );
-                      }}
+                      onClick={() => setConfirmDeleteId(selected.id)}
                       aria-label="Delete persona"
                     >
                       <Trash2 className="h-4 w-4 text-crimson" />
@@ -439,31 +505,45 @@ export default function PersonasPage() {
                       {selected.verification.failures.length > 0 ? (
                         <ul className="list-disc pl-5 text-[13px] text-ink-muted space-y-1">
                           {selected.verification.failures.map((f) => (
-                            <li key={f}>{f}</li>
+                            <li key={f} dir="auto">{f}</li>
                           ))}
                         </ul>
                       ) : (
                         <p className="text-[13px] text-ink-muted">
-                          Qdrant collection <code className="font-mono text-[12px]">kifi_message_chunks</code> passed minimum count (10+ examples) and tenant filter integrity.
+                          Your knowledge store passed minimum count (10+ examples) and strict account isolation checks.
                         </p>
                       )}
                     </div>
                   </div>
                 </div>
+              ) : selected.status === "ready" ? (
+                <div className="rounded-xl border border-[#bddacd] bg-sage-soft/65 px-4 py-4 text-[13px] text-ink flex items-center gap-2.5">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-sage" />
+                  <span>Verified and ready for AI replies.</span>
+                </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-line-strong bg-paper px-4 py-5 text-[13px] text-ink-muted">
-                  Indexing is still in progress or has not run yet. Once you push cleaned conversations from Chat Ingestion, this panel populates automatically with <code className="font-mono text-[12px]">AgentVerificationResult</code>.
+                  Not indexed yet. Go to{" "}
+                  <Link href="/ingestion" className="font-medium text-accent-hover underline">
+                    Chat Ingestion
+                  </Link>{" "}
+                  to upload exports and verify this persona.
                 </div>
               )}
             </section>
 
             {/* Privacy Guard */}
             <section className="rounded-2xl border border-line bg-surface p-5 space-y-3.5">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-sage" />
-                <h3 className="font-display text-[17px] font-semibold text-ink">
-                  Privacy Guard (Never Disclose)
-                </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-sage" />
+                  <h3 className="font-display text-[17px] font-semibold text-ink">
+                    Privacy Guard (Never Disclose)
+                  </h3>
+                </div>
+                {!USE_MOCKS && (
+                  <span className="text-[11.5px] text-ink-subtle">Enforced automatically on all replies</span>
+                )}
               </div>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {(
@@ -503,10 +583,10 @@ export default function PersonasPage() {
             <section className="rounded-2xl border border-line bg-surface p-5 space-y-4">
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-ink">
-                  Behavioral Rules (<code className="font-mono text-[14px]">behavioral_rules</code>)
+                  Behavioral Rules
                 </h3>
                 <p className="mt-0.5 text-[13px] text-ink-muted">
-                  Add explicit negative constraints (what Kifi must never do) or hardcoded escalation/reply rules.
+                  Tell Kifi what it must never say or strict instructions to follow on every reply.
                 </p>
               </div>
 
@@ -517,12 +597,15 @@ export default function PersonasPage() {
                   aria-label="Rule type"
                   className="h-10 rounded-xl border border-line-strong bg-paper px-3 text-[13px] text-ink sm:w-[210px] focus:border-accent"
                 >
-                  <option value="negative_constraint">Negative constraint</option>
-                  <option value="hardcoded_rule">Hardcoded rule</option>
+                  <option value="negative_constraint">Never do (restriction)</option>
+                  <option value="hardcoded_rule">Always do (instruction)</option>
                 </select>
                 <input
                   value={ruleText}
-                  onChange={(e) => setRuleText(e.target.value)}
+                  onChange={(e) => {
+                    setRuleText(e.target.value);
+                    if (ruleError) setRuleError(null);
+                  }}
                   dir="auto"
                   placeholder="e.g. Never quote wholesale prices without escalation..."
                   className="h-10 flex-1 rounded-xl border border-line-strong bg-paper px-3 text-[13.5px] focus:border-accent"
@@ -532,6 +615,11 @@ export default function PersonasPage() {
                   Add rule
                 </Button>
               </form>
+              {ruleError && (
+                <p role="alert" className="text-[12.5px] text-crimson">
+                  {ruleError}
+                </p>
+              )}
 
               {selected.behavioral_rules.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-line-strong bg-paper px-4 py-6 text-center text-[13px] text-ink-muted">
@@ -553,8 +641,8 @@ export default function PersonasPage() {
                           }
                         >
                           {rule.rule_type === "negative_constraint"
-                            ? "negative_constraint"
-                            : "hardcoded_rule"}
+                            ? "Never do"
+                            : "Always do"}
                         </Badge>
                         <p
                           dir="auto"
@@ -570,13 +658,13 @@ export default function PersonasPage() {
                         <Switch
                           checked={rule.is_active}
                           onCheckedChange={() =>
-                            void toggleBehavioralRule(selected.id, rule.id)
+                            void handleToggleRule(selected.id, rule.id)
                           }
                           aria-label="Toggle behavioral rule"
                         />
                         <button
                           type="button"
-                          onClick={() => void deleteBehavioralRule(selected.id, rule.id)}
+                          onClick={() => void handleDeleteRule(selected.id, rule.id)}
                           className="rounded-lg p-1.5 text-ink-subtle hover:bg-surface-2 hover:text-crimson cursor-pointer"
                           aria-label="Delete rule"
                         >
@@ -589,7 +677,21 @@ export default function PersonasPage() {
               )}
             </section>
           </div>
-        ) : null}
+        ) : (
+          <div className="rounded-2xl border border-dashed border-line-strong bg-surface p-10 text-center space-y-3 h-fit">
+            <Sparkles className="mx-auto h-6 w-6 text-accent" />
+            <p className="font-display text-[18px] font-semibold text-ink">
+              Create your first persona
+            </p>
+            <p className="mx-auto max-w-md text-[13.5px] text-ink-muted">
+              A persona defines your Darija writing style and reply rules. Create one to start uploading chat exports.
+            </p>
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus className="h-4 w-4" />
+              New persona
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/components/providers";
-import { API_BASE_URL } from "@/lib/api/client";
+import { API_BASE_URL, USE_MOCKS } from "@/lib/api/client";
 import { useWorkspace } from "@/lib/store";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
@@ -22,10 +22,19 @@ export default function ApiKeysPage() {
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
   const [lang, setLang] = useState<SnippetLang>("curl");
 
-  const samplePersonaId = personaId || data.personas[0]?.id || "per-ayoub-arabizi";
+  const samplePersonaId =
+    personaId || data.personas[0]?.id || "YOUR_PERSONA_ID";
 
   function handleCreate(e: FormEvent) {
     e.preventDefault();
+    if (!USE_MOCKS) {
+      notify({
+        title: "API key management not connected yet",
+        description: "Live API key creation will activate once backend routes are enabled.",
+        variant: "info",
+      });
+      return;
+    }
     if (label.trim().length < 2) return;
     const { secret } = createApiKey(label, samplePersonaId);
     setRevealedSecret(secret);
@@ -52,21 +61,21 @@ export default function ApiKeysPage() {
 
   const snippets: Record<SnippetLang, string> = {
     curl: `curl -X POST "${API_BASE_URL}/api/v1/agents/${samplePersonaId}/generate-reply" \\
-  -H "Authorization: Bearer kifi_live_YOUR_KEY" \\
+  -H "X-API-Key: kifi_live_YOUR_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "conversation_history": [
+    "messages": [
       { "sender": "user", "text": "Salam khoya, kayen livraison l Oran?", "timestamp": "2026-12-31T21:10:00Z" }
     ]
   }'`,
     js: `const res = await fetch("${API_BASE_URL}/api/v1/agents/${samplePersonaId}/generate-reply", {
   method: "POST",
   headers: {
-    "Authorization": "Bearer kifi_live_YOUR_KEY",
+    "X-API-Key": "kifi_live_YOUR_KEY",
     "Content-Type": "application/json",
   },
   body: JSON.stringify({
-    conversation_history: [
+    messages: [
       { sender: "user", text: "Salam khoya, kayen livraison l Oran?", timestamp: new Date().toISOString() },
     ],
   }),
@@ -77,9 +86,9 @@ console.log(data.messages_to_send, data.escalated);`,
 
 resp = httpx.post(
     "${API_BASE_URL}/api/v1/agents/${samplePersonaId}/generate-reply",
-    headers={"Authorization": "Bearer kifi_live_YOUR_KEY"},
+    headers={"X-API-Key": "kifi_live_YOUR_KEY"},
     json={
-        "conversation_history": [
+        "messages": [
             {"sender": "user", "text": "Salam khoya, kayen livraison l Oran?", "timestamp": "2026-12-31T21:10:00Z"}
         ]
     },
@@ -111,7 +120,7 @@ print(resp.json())`,
           }}
         >
           <DialogTrigger asChild>
-            <Button size="sm">
+            <Button size="sm" disabled={!USE_MOCKS}>
               <Plus className="h-4 w-4" />
               New API key
             </Button>
@@ -125,8 +134,8 @@ print(resp.json())`,
                 <div className="rounded-xl border border-[#e4cfa1] bg-brass-soft/80 p-3.5 text-[13px] text-ink">
                   Copy this secret key right now — once you close this dialog it cannot be recovered.
                 </div>
-                <div className="flex items-center gap-2 rounded-xl border border-line-strong bg-obsidian px-3 py-2.5 text-obsidian-ink">
-                  <code className="flex-1 truncate font-mono text-[12.5px]">
+                <div className="flex items-center gap-2 rounded-xl border border-line-strong bg-obsidian px-3 py-2.5 text-obsidian-ink min-w-0">
+                  <code className="flex-1 min-w-0 truncate font-mono text-[12.5px]">
                     {revealedSecret}
                   </code>
                   <Button
@@ -152,6 +161,7 @@ print(resp.json())`,
                     id="key-label"
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
+                    dir="auto"
                     placeholder="e.g. Shopify Webhook Bridge"
                     className="h-10 w-full rounded-xl border border-line-strong bg-paper px-3 text-[13.5px] focus:border-accent"
                   />
@@ -205,7 +215,7 @@ print(resp.json())`,
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-2 font-semibold text-ink">
                       <KeyRound className="h-3.5 w-3.5 text-ink-subtle" />
-                      <span>{item.label}</span>
+                      <span dir="auto">{item.label}</span>
                     </div>
                     <p className="font-mono text-[10.5px] text-ink-subtle">
                       Last used {item.last_used_at ? formatRelativeTime(item.last_used_at) : "never"}
@@ -230,6 +240,7 @@ print(resp.json())`,
                       <Button
                         size="sm"
                         variant="ghost"
+                        disabled={!USE_MOCKS}
                         onClick={() => {
                           revokeApiKey(item.id);
                           notify({
@@ -246,6 +257,15 @@ print(resp.json())`,
                   </td>
                 </tr>
               ))}
+              {data.api_keys.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-5 py-10 text-center text-ink-muted">
+                    {USE_MOCKS
+                      ? "No API keys created yet."
+                      : "No API keys loaded yet — developer key management endpoints are not active on this server yet."}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/components/providers";
+import { USE_MOCKS } from "@/lib/api/client";
 import { BILLING_PLANS } from "@/lib/api/mock-data";
 import { useWorkspace } from "@/lib/store";
 import { cn, formatDzd, formatRelativeTime } from "@/lib/utils";
@@ -17,6 +18,7 @@ export default function BillingPage() {
   const { notify } = useToast();
   const [topupOpen, setTopupOpen] = useState(false);
   const [amount, setAmount] = useState(2500);
+  const currentPlanId = data.user.is_premium ? "creator" : "starter";
 
   return (
     <div className="space-y-6">
@@ -32,7 +34,7 @@ export default function BillingPage() {
 
         <Dialog open={topupOpen} onOpenChange={setTopupOpen}>
           <DialogTrigger asChild>
-            <Button size="sm">
+            <Button size="sm" disabled={!USE_MOCKS}>
               <Plus className="h-4 w-4" />
               Top up wallet
             </Button>
@@ -60,7 +62,7 @@ export default function BillingPage() {
                 ))}
               </div>
               <p className="text-[12.5px] text-ink-muted">
-                No real charge occurs while <code className="font-mono">NEXT_PUBLIC_USE_MOCKS=true</code>. Clicking below appends a simulated ledger row.
+                No real charge occurs in demo preview. Confirming appends a sample receipt to the ledger.
               </p>
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" onClick={() => setTopupOpen(false)}>
@@ -92,9 +94,9 @@ export default function BillingPage() {
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[#9ba8a0]">
               <Wallet className="h-4 w-4 text-[#e88b69]" />
-              Global balance (g_balance)
+              Global wallet balance
             </span>
-            <Badge tone="obsidian">Creator Plan</Badge>
+            <Badge tone="obsidian">{data.user.is_premium ? "Creator Plan" : "Starter Plan"}</Badge>
           </div>
           <div>
             <p className="font-display text-[44px] font-semibold tracking-[-0.04em] leading-none">
@@ -110,44 +112,52 @@ export default function BillingPage() {
           <h2 className="font-display text-[18px] font-semibold text-ink">
             Per-persona spend caps
           </h2>
-          <div className="space-y-3.5">
-            {data.personas.map((p) => {
-              const pct = Math.min(
-                100,
-                Math.round((p.consumption / Math.max(1, p.limit_balance)) * 100),
-              );
-              return (
-                <div key={p.id} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[13px]">
-                    <span dir="auto" className="font-medium text-ink">{p.name}</span>
-                    <span className="font-mono text-[12px] text-ink-muted">
-                      {formatDzd(p.consumption)} / {formatDzd(p.limit_balance)}
-                    </span>
+          {data.personas.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-line-strong bg-paper px-4 py-6 text-center text-[13px] text-ink-muted">
+              No personas yet — spend caps appear once you create a persona.
+            </p>
+          ) : (
+            <div className="space-y-3.5">
+              {data.personas.map((p) => {
+                const pct = Math.min(
+                  100,
+                  Math.round((p.consumption / Math.max(1, p.limit_balance)) * 100),
+                );
+                return (
+                  <div key={p.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[13px]">
+                      <span dir="auto" className="font-medium text-ink">{p.name}</span>
+                      <span className="font-mono text-[12px] text-ink-muted">
+                        {formatDzd(p.consumption)} / {formatDzd(p.limit_balance)}
+                      </span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-surface-2">
+                      <div
+                        className={cn(
+                          "h-full transition-all",
+                          pct >= 80 ? "bg-accent" : "bg-sage",
+                        )}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-surface-2">
-                    <div
-                      className={cn(
-                        "h-full transition-all",
-                        pct >= 80 ? "bg-accent" : "bg-sage",
-                      )}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       </div>
 
       {/* Plans */}
       <section className="grid gap-4 lg:grid-cols-3">
-        {BILLING_PLANS.map((plan) => (
+        {BILLING_PLANS.map((plan) => {
+          const isCurrent = plan.id === currentPlanId;
+          return (
           <div
             key={plan.id}
             className={cn(
               "rounded-2xl border p-5 flex flex-col justify-between gap-5",
-              plan.recommended
+              isCurrent
                 ? "border-ink bg-surface shadow-[0_10px_34px_rgba(20,24,22,0.08)]"
                 : "border-line bg-surface/80",
             )}
@@ -157,7 +167,7 @@ export default function BillingPage() {
                 <h3 className="font-display text-[20px] font-semibold text-ink">
                   {plan.name}
                 </h3>
-                {plan.recommended && <Badge tone="accent">Current plan</Badge>}
+                {isCurrent && <Badge tone="accent">Current plan</Badge>}
               </div>
               <p className="font-display text-[32px] font-semibold tracking-[-0.03em] text-ink leading-none">
                 {plan.price_dzd === 0 ? "Free" : formatDzd(plan.price_dzd)}
@@ -178,21 +188,22 @@ export default function BillingPage() {
               </ul>
             </div>
             <Button
-              variant={plan.recommended ? "secondary" : "outline"}
+              variant={isCurrent ? "secondary" : "outline"}
               size="sm"
-              disabled={plan.recommended}
+              disabled={isCurrent || !USE_MOCKS}
               onClick={() =>
                 notify({
                   title: `${plan.name} switch simulated`,
-                  description: "Chargily Pay V2 plan checkout pending backend route.",
+                  description: "Plan checkout preview (demo mode).",
                   variant: "info",
                 })
               }
             >
-              {plan.recommended ? "Active" : `Select ${plan.name}`}
+              {isCurrent ? "Active" : `Select ${plan.name}`}
             </Button>
           </div>
-        ))}
+          );
+        })}
       </section>
 
       {/* Ledger */}
@@ -237,6 +248,13 @@ export default function BillingPage() {
                   </td>
                 </tr>
               ))}
+              {data.ledger.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-5 py-10 text-center text-ink-muted">
+                    No billing transactions yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
