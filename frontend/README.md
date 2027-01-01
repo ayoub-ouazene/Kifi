@@ -88,7 +88,7 @@ frontend/src/
 | Health | `GET /health` | Live |
 | Auth & OAuth | `POST /register`, `/login`, `/logout`, `GET /me`, `/auth/google/login`, `/auth/meta/login` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
 | Personas & Rules | `POST/GET /personas`, `GET/PATCH/DELETE /personas/{id}`, `/personas/{id}/rules` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
-| Ingestion & Warehouse | `POST /api/v1/integrations/zip/upload`, `GET /conversations`, `PATCH /conversations/selection`, `POST /rag/index` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
+| Ingestion & Warehouse | `POST /api/v1/integrations/zip/upload` (`202` + `GET /jobs/{id}`), `GET /conversations`, `PATCH /conversations/selection`, `POST /rag/index` (`202` + `GET /jobs/{id}`) | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
 | Developer API | `POST /api/v1/agents/{persona_id}/generate-reply` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
 | Onboarding Specs | `GET /api/v1/integrations/onboarding-specs` | **To wire** (mirrored in `onboarding.ts`) |
 | Channels | `GET /channels`, connect/disconnect actions | **To wire** |

@@ -634,9 +634,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const indexSelectedConversations = useCallback(async () => {
     if (!USE_MOCKS && activePersonaId) {
       const res: BackendRagIndexResult = await indexRagApi(activePersonaId);
+      let refreshedPersonas: Persona[] | null = null;
+      try {
+        refreshedPersonas = await listPersonasApi();
+      } catch {
+        refreshedPersonas = null;
+      }
       setData((prev) => ({
         ...prev,
-        personas: prev.personas.map((p) =>
+        personas: (refreshedPersonas ?? prev.personas).map((p) =>
           p.id === activePersonaId
             ? {
                 ...p,
@@ -644,7 +650,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
                 verification: res.verification ?? p.verification,
                 indexed_examples:
                   res.verification?.indexed_examples ??
-                  (res.chunks_created || p.indexed_examples),
+                  (res.chunks_created ?? p.indexed_examples),
               }
             : p,
         ),

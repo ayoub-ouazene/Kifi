@@ -221,11 +221,32 @@ export interface BackendRagIndexResult {
   persona_id: string;
   conversations_indexed: number;
   messages_indexed: number;
-  chunks_created: number;
-  vectors_upserted: number;
-  persona_status: string | null;
-  verification: Persona["verification"];
-  warnings: string[];
+  chunks_created?: number;
+  vectors_upserted?: number;
+  persona_status?: string | null;
+  verification?: Persona["verification"];
+  warnings?: string[];
+}
+
+interface BackendIndexingJobQueued {
+  job_id: string;
+  status: "pending" | "indexing" | "ready" | "failed";
+  job_type: string;
+  persona_id: string;
+  platform: string | null;
+  items_queued: number;
+}
+
+interface BackendIndexingJob {
+  id: string;
+  user_id: string;
+  persona_id: string;
+  job_type: string;
+  platform: string | null;
+  status: "pending" | "indexing" | "ready" | "failed";
+  items_total: number;
+  result: Record<string, unknown> | null;
+  error: string | null;
 }
 
 function adaptUser(raw: BackendUser): UserProfile {
@@ -374,6 +395,39 @@ export async function deleteRuleApi(
   });
 }
 
+function normalizePlatform(raw: unknown): Platform {
+  const value = typeof raw === "string" ? raw.toLowerCase() : "telegram";
+  if (value === "facebook" || value === "messenger") return "messenger";
+  if (value === "instagram" || value === "whatsapp" || value === "telegram") {
+    return value;
+  }
+  return "telegram";
+}
+
+async function pollIndexingJob(
+  jobId: string,
+  options?: { intervalMs?: number; timeoutMs?: number },
+): Promise<Record<string, unknown>> {
+  const intervalMs = options?.intervalMs ?? 700;
+  const timeoutMs = options?.timeoutMs ?? 120_000;
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const job = await apiFetch<BackendIndexingJob>(
+      `/api/v1/integrations/jobs/${encodeURIComponent(jobId)}`,
+    );
+    if (job.status === "ready") {
+      return job.result ?? {};
+    }
+    if (job.status === "failed") {
+      throw new ApiError(job.error || "Background indexing job failed", 500);
+    }
+    await delay(intervalMs);
+  }
+
+  throw new ApiError("Timed out waiting for indexing job to finish", 504);
+}
+
 export async function uploadZipApi(
   personaId: string,
   ownerName: string,
@@ -383,10 +437,28 @@ export async function uploadZipApi(
   form.set("persona_id", personaId);
   form.set("owner_name", ownerName);
   form.set("file", file);
-  return apiFetch<ZipUploadResult>("/api/v1/integrations/zip/upload", {
-    method: "POST",
-    body: form,
-  });
+  const res = await apiFetch<BackendIndexingJobQueued | ZipUploadResult>(
+    "/api/v1/integrations/zip/upload",
+    {
+      method: "POST",
+      body: form,
+    },
+  );
+  if (!("job_id" in res)) {
+    return res;
+  }
+  const result = await pollIndexingJob(res.job_id);
+  const warnings = Array.isArray(result.warnings)
+    ? result.warnings.map((w) => String(w))
+    : [];
+  return {
+    platform: normalizePlatform(result.platform ?? res.platform),
+    persona_id: personaId,
+    account_id: typeof result.account_id === "string" ? result.account_id : "",
+    conversations_saved: Number(result.conversations_saved ?? 0),
+    messages_saved: Number(result.messages_saved ?? 0),
+    warnings,
+  };
 }
 
 export async function listConversationsApi(
@@ -395,7 +467,7 @@ export async function listConversationsApi(
   const res = await apiFetch<{
     persona_id: string;
     conversations: Array<{
-      platform: Platform;
+      platform: string;
       conversation_id: string;
       message_count: number;
       is_selected: boolean;
@@ -405,7 +477,7 @@ export async function listConversationsApi(
   }>(`/api/v1/integrations/conversations?persona_id=${encodeURIComponent(personaId)}`);
 
   return res.conversations.map((c) => ({
-    platform: c.platform === ("facebook" as Platform) ? "messenger" : c.platform,
+    platform: normalizePlatform(c.platform),
     conversation_id: c.conversation_id,
     participant_name: c.conversation_id,
     message_count: c.message_count,
@@ -437,10 +509,38 @@ export async function updateSelectionApi(
 export async function indexRagApi(
   personaId: string,
 ): Promise<BackendRagIndexResult> {
-  return apiFetch<BackendRagIndexResult>("/api/v1/integrations/rag/index", {
-    method: "POST",
-    body: JSON.stringify({ persona_id: personaId }),
-  });
+  const res = await apiFetch<BackendIndexingJobQueued | BackendRagIndexResult>(
+    "/api/v1/integrations/rag/index",
+    {
+      method: "POST",
+      body: JSON.stringify({ persona_id: personaId }),
+    },
+  );
+  if (!("job_id" in res)) {
+    return res;
+  }
+  const result = await pollIndexingJob(res.job_id);
+  const warnings = Array.isArray(result.warnings)
+    ? result.warnings.map((w) => String(w))
+    : undefined;
+  return {
+    persona_id: personaId,
+    conversations_indexed: Number(result.conversations_indexed ?? 0),
+    messages_indexed: Number(result.messages_indexed ?? 0),
+    chunks_created:
+      result.chunks_created !== undefined
+        ? Number(result.chunks_created)
+        : undefined,
+    vectors_upserted:
+      result.vectors_upserted !== undefined
+        ? Number(result.vectors_upserted)
+        : undefined,
+    persona_status:
+      typeof result.persona_status === "string" ? result.persona_status : null,
+    verification:
+      (result.verification as Persona["verification"] | undefined) ?? null,
+    warnings,
+  };
 }
 
 /** Stream live backend reply via `generate-reply` OR mock RAGWebSocketBridge frames. */
