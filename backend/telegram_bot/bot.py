@@ -42,6 +42,13 @@ from .controls import (
     render_platforms_view,
     render_status_view,
 )
+from .digests import (
+    GroupDigestError,
+    GroupDigestProvider,
+    GroupDigestRequest,
+    GroupDigestSummary,
+    format_daily_digest_bundle,
+)
 from .exceptions import (
     InvalidLinkTokenError,
     TelegramBotConfigError,
@@ -402,6 +409,7 @@ class TelegramEscalationBot:
         on_auto_reply_decision: OnAutoReplyDecisionCallback | None = None,
         state_store: EscalationStateStore | None = None,
         control_store: AutoReplyControlStore | None = None,
+        digest_provider: GroupDigestProvider | None = None,
         bot: Bot | None = None,
         dispatcher: Dispatcher | None = None,
     ) -> None:
@@ -417,6 +425,7 @@ class TelegramEscalationBot:
             state_store if state_store is not None else InMemoryEscalationStateStore()
         )
         self._control_store = control_store
+        self._digest_provider = digest_provider
         self._callback_refs = ControlCallbackRefs()
         self._locks: dict[str, asyncio.Lock] = {}
         self._bot = bot
@@ -482,6 +491,7 @@ class TelegramEscalationBot:
         self._router.message.register(self._handle_resume_platform, Command("resume"))
         self._router.message.register(self._handle_contacts, Command("contacts"))
         self._router.message.register(self._handle_paused, Command("paused"))
+        self._router.message.register(self._handle_summarize, Command("summarize"))
         self._router.callback_query.register(
             self._handle_escalation_callback,
             F.data.startswith(CALLBACK_PREFIX),
@@ -1271,6 +1281,107 @@ class TelegramEscalationBot:
         """Resume auto-replies for a single platform via ``/resume <platform>``."""
         await self._handle_platform_command(message, command, paused=False)
 
+    async def _handle_summarize(
+        self, message: Message, command: CommandObject
+    ) -> None:
+        """Generate on-demand group chat digests via ``/summarize [hours] [platform]``."""
+        workspace_id = await self._require_workspace_for_message(message)
+        if workspace_id is None:
+            return
+        if self._digest_provider is None:
+            await message.answer(
+                "⚠️ Group chat summarizer is not configured on this bot instance yet."
+            )
+            return
+
+        hours = 24
+        platform: str | None = None
+        tokens = (command.args or "").split()
+        for tok in tokens:
+            if tok.isdigit():
+                parsed_hours = int(tok)
+                if not 1 <= parsed_hours <= 168:
+                    await message.answer(
+                        "Usage: <code>/summarize [hours 1-168] [platform]</code>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                    return
+                hours = parsed_hours
+            elif tok.isalpha():
+                platform = normalize_platform(tok)
+            else:
+                await message.answer(
+                    "Usage: <code>/summarize [hours 1-168] [platform]</code>",
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+
+        try:
+            summaries = await self._digest_provider.generate_digests(
+                GroupDigestRequest(
+                    workspace_id=workspace_id,
+                    hours=hours,
+                    platform=platform,
+                )
+            )
+        except GroupDigestError as exc:
+            logger.warning(
+                "Digest generation failed workspace=%s: %s", workspace_id, exc
+            )
+            await message.answer(
+                "⚠️ Could not summarize group messages right now. Please try again later."
+            )
+            return
+
+        if not summaries:
+            await message.answer(
+                f"📭 No unread group messages found in the last <b>{hours}h</b>.",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
+        for chunk in format_daily_digest_bundle(summaries):
+            await message.answer(chunk, parse_mode=ParseMode.HTML)
+
+    async def send_daily_digest(
+        self,
+        telegram_chat_id: int,
+        summaries: list[GroupDigestSummary],
+    ) -> list[int]:
+        """Deliver scheduled daily group digests to a user's linked Telegram chat."""
+        if not summaries:
+            return []
+        bot = self._get_or_create_bot()
+        sent_ids: list[int] = []
+        for chunk in format_daily_digest_bundle(summaries):
+            try:
+                sent = await bot.send_message(
+                    chat_id=telegram_chat_id,
+                    text=chunk,
+                    parse_mode=ParseMode.HTML,
+                )
+            except TelegramAPIError as exc:
+                raise TelegramDeliveryError(
+                    f"Failed to send daily digest to Telegram chat {telegram_chat_id}: {exc}"
+                ) from exc
+            sent_ids.append(sent.message_id)
+        return sent_ids
+
+    async def deliver_daily_digest_for_workspace(
+        self,
+        workspace_id: str,
+        telegram_chat_id: int,
+        *,
+        hours: int = 24,
+    ) -> list[int]:
+        """Generate and deliver daily group digests for *workspace_id*."""
+        if self._digest_provider is None:
+            return []
+        summaries = await self._digest_provider.generate_digests(
+            GroupDigestRequest(workspace_id=workspace_id, hours=hours)
+        )
+        return await self.send_daily_digest(telegram_chat_id, summaries)
+
     async def _handle_contacts(self, message: Message, command: CommandObject) -> None:
         """Show platform picker or paginated contacts list for ``/contacts [platform]``."""
         workspace_id = await self._require_workspace_for_message(message)
@@ -1616,6 +1727,10 @@ class TelegramEscalationBot:
             ),
             BotCommand(
                 command="resume", description="Resume one platform (/resume <name>)"
+            ),
+            BotCommand(
+                command="summarize",
+                description="Summarize unread group chats (/summarize [hours])",
             ),
             BotCommand(command="cancel", description="Cancel reply edit mode"),
         ]
