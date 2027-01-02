@@ -48,7 +48,13 @@ class Settings:
 
     Attributes:
         database_url: Async SQLAlchemy connection URL.
-        redis_url: Redis connection URL for challenges, OAuth state, and tokens.
+        redis_url: Optional Redis connection URL for challenges, OAuth state,
+            and token revocation. Leave blank when Redis is unavailable to use
+            the in-memory fallback.
+        use_in_memory_state_store: Explicit opt-in to force the in-memory state
+            store even when ``redis_url`` is configured.
+        require_redis: When ``True``, fail startup if Redis is missing or
+            unreachable instead of falling back to memory.
         jwt_secret_key: Secret key used to sign and verify JWT access tokens.
         jwt_algorithm: HMAC signing algorithm for JWTs.
         jwt_expire_minutes: Access token lifetime in minutes.
@@ -70,6 +76,8 @@ class Settings:
 
     database_url: str
     redis_url: str
+    use_in_memory_state_store: bool
+    require_redis: bool
     jwt_secret_key: str
     jwt_algorithm: str
     jwt_expire_minutes: int
@@ -113,7 +121,15 @@ def get_settings() -> Settings:
             or os.getenv("DATABASE_URL")
             or "sqlite+aiosqlite:///:memory:"
         ),
-        redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+        redis_url=os.getenv("REDIS_URL", "").strip(),
+        use_in_memory_state_store=_parse_bool(
+            os.getenv("USE_IN_MEMORY_STATE_STORE"),
+            default=False,
+        ),
+        require_redis=_parse_bool(
+            os.getenv("REQUIRE_REDIS"),
+            default=False,
+        ),
         jwt_secret_key=os.getenv("JWT_SECRET_KEY", "").strip(),
         jwt_algorithm=jwt_algorithm,
         jwt_expire_minutes=_parse_int(os.getenv("JWT_EXPIRE_MINUTES"), 60),

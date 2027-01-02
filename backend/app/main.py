@@ -3,8 +3,10 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
@@ -13,7 +15,11 @@ from app.services.indexing_queue import (
     BackgroundTasksIndexingJobDispatcher,
     IndexingJobDispatcher,
 )
-from app.services.state_store import RedisStateStore, StateStore
+from app.services.state_store import (
+    StateStore,
+    create_state_store,
+    resolve_reachable_state_store,
+)
 from db.session import engine
 from rag_bridge import (
     RAGBridgeConfigError,
@@ -22,6 +28,19 @@ from rag_bridge import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _cors_origins() -> list[str]:
+    """Build deduplicated HTTP(S) CORS origins from environment settings."""
+    settings = get_settings()
+    origins: list[str] = []
+    for raw in (settings.frontend_url, *settings.allowed_redirect_urls):
+        parsed = urlparse(raw)
+        if parsed.scheme in {"http", "https"} and parsed.netloc:
+            origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+            if origin not in origins:
+                origins.append(origin)
+    return origins or ["http://localhost:3000"]
 
 
 def create_app(
@@ -49,7 +68,15 @@ def create_app(
         owns_store = state_store is None
         owns_bridge = rag_bridge is None
         if getattr(application.state, "state_store", None) is None:
-            application.state.state_store = RedisStateStore(settings.redis_url)
+            candidate_store = create_state_store(
+                redis_url=settings.redis_url,
+                use_in_memory=settings.use_in_memory_state_store,
+                require_redis=settings.require_redis,
+            )
+            application.state.state_store = await resolve_reachable_state_store(
+                candidate_store,
+                require_redis=settings.require_redis,
+            )
         if owns_bridge and not application.state.rag_bridge.is_connected:
             try:
                 await application.state.rag_bridge.connect()
@@ -77,6 +104,13 @@ def create_app(
         version="0.1.0",
         description="Minimal FastAPI backend skeleton for Kifi.",
         lifespan=lifespan,
+    )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins(),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     if state_store is not None:
         application.state.state_store = state_store
