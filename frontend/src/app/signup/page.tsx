@@ -3,11 +3,11 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, CheckCircle2, Lock, Mail, User } from "lucide-react";
+import { ArrowRight, CheckCircle2, Lock, Mail } from "lucide-react";
 import { KifiLogo } from "@/components/brand-mark";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers";
-import { USE_MOCKS, registerApi } from "@/lib/api/client";
+import { API_BASE_URL, USE_MOCKS, clearAccessToken, registerApi } from "@/lib/api/client";
 
 const SETUP_STEPS = [
   {
@@ -35,19 +35,29 @@ const SETUP_STEPS = [
 export default function SignupPage() {
   const router = useRouter();
   const { notify } = useToast();
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  function handleOAuth(provider: "Google" | "Meta") {
+    if (!USE_MOCKS) {
+      clearAccessToken();
+      const path = provider === "Google" ? "/auth/google/login" : "/auth/meta/login";
+      window.location.href = `${API_BASE_URL}${path}`;
+      return;
+    }
+    notify({
+      title: `${provider} sign-up simulated`,
+      description: `Opening ${provider} onboarding preview (demo mode).`,
+      variant: "info",
+    });
+    window.setTimeout(() => router.push("/personas"), 320);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (name.trim().length < 2) {
-      setError("Enter your name or studio label.");
-      return;
-    }
     if (!email.includes("@")) {
       setError("Enter a valid email address.");
       return;
@@ -154,24 +164,32 @@ export default function SignupPage() {
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-            <div className="space-y-1.5">
-              <label htmlFor="signup-name" className="block text-[13px] font-medium text-ink">
-                Full name or brand
-              </label>
-              <div className="relative">
-                <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
-                <input
-                  id="signup-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Ayoub Ouazene"
-                  className="h-10 w-full rounded-xl border border-line-strong bg-surface pl-9 pr-3 text-[14px] text-ink placeholder:text-ink-subtle focus:border-accent"
-                />
-              </div>
-            </div>
+          <div className="grid grid-cols-2 gap-3 mb-5">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => handleOAuth("Google")}
+              className="w-full"
+            >
+              Google
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => handleOAuth("Meta")}
+              className="w-full"
+            >
+              Meta
+            </Button>
+          </div>
 
+          <div className="relative my-5 flex items-center gap-3 text-[11.5px] uppercase tracking-[0.1em] text-ink-subtle">
+            <span className="h-px flex-1 bg-line" />
+            <span>or email</span>
+            <span className="h-px flex-1 bg-line" />
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             <div className="space-y-1.5">
               <label htmlFor="signup-email" className="block text-[13px] font-medium text-ink">
                 Email address
@@ -183,6 +201,7 @@ export default function SignupPage() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
                   placeholder="you@domain.dz"
                   className="h-10 w-full rounded-xl border border-line-strong bg-surface pl-9 pr-3 text-[14px] text-ink placeholder:text-ink-subtle focus:border-accent"
                 />
@@ -200,6 +219,7 @@ export default function SignupPage() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
                   placeholder="Minimum 8 characters"
                   className="h-10 w-full rounded-xl border border-line-strong bg-surface pl-9 pr-3 text-[14px] text-ink placeholder:text-ink-subtle focus:border-accent"
                 />

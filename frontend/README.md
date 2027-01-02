@@ -42,7 +42,9 @@ frontend/src/
 │   ├── page.tsx                       # Editorial Landing Page (burst simulator, channels, DZD pricing, FAQ)
 │   ├── login/page.tsx                 # Email + Google + Meta OAuth sign-in
 │   ├── signup/page.tsx                # Email + password registration
-│   ├── auth/complete/page.tsx         # OAuth callback completion (/me verification)
+│   ├── auth/
+│   │   ├── complete/page.tsx          # OAuth callback completion (/me verification)
+│   │   └── [provider]/callback/route.ts # Forwards Google/Meta callbacks preserving state cookies
 │   ├── privacy/page.tsx               # Public Privacy Policy (pending legal review)
 │   ├── terms/page.tsx                 # Public Terms of Service (pending legal review)
 │   ├── data-deletion/page.tsx         # Public Data Deletion + Meta callback JSON spec

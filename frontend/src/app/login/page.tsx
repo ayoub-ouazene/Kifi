@@ -8,7 +8,7 @@ import { KifiLogo } from "@/components/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/providers";
-import { API_BASE_URL, USE_MOCKS, loginApi } from "@/lib/api/client";
+import { API_BASE_URL, USE_MOCKS, clearAccessToken, loginApi } from "@/lib/api/client";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -64,16 +64,14 @@ export default function LoginPage() {
 
   function handleOAuth(provider: "Google" | "Meta") {
     if (!USE_MOCKS) {
+      clearAccessToken();
       const path = provider === "Google" ? "/auth/google/login" : "/auth/meta/login";
       window.location.href = `${API_BASE_URL}${path}`;
       return;
     }
     notify({
-      title: `${provider} OAuth simulated`,
-      description:
-        provider === "Google"
-          ? "Redirecting via GET /auth/google/login (mock mode)."
-          : "Redirecting via GET /auth/meta/login (mock mode).",
+      title: `${provider} sign-in simulated`,
+      description: `Opening ${provider} authorization preview (demo mode).`,
       variant: "info",
     });
     window.setTimeout(() => router.push("/dashboard"), 320);
@@ -158,12 +156,12 @@ export default function LoginPage() {
           </div>
 
           {USE_MOCKS ? (
-            <div className="mb-5 rounded-xl border border-dashed border-line-strong bg-surface-2/70 px-3.5 py-2.5 text-[12px] text-ink-muted">
-              Demo mode is enabled (<code className="font-mono text-ink">NEXT_PUBLIC_USE_MOCKS=true</code>). Enter any 6+ character password to explore the full workspace.
+            <div className="mb-5 rounded-xl border border-dashed border-line-strong bg-surface-2/70 px-3.5 py-2.5 text-[12.5px] text-ink-muted">
+              Demo mode is enabled. Enter any 6+ character password or try Google / Meta previews below.
             </div>
           ) : (
-            <div className="mb-5 rounded-xl border border-[#bddacd] bg-sage-soft/65 px-3.5 py-2.5 text-[12px] text-ink-muted">
-              Connected to live FastAPI backend (<code className="font-mono text-ink">{API_BASE_URL}</code>).
+            <div className="mb-5 rounded-xl border border-[#bddacd] bg-sage-soft/65 px-3.5 py-2.5 text-[12.5px] text-ink-muted">
+              Live workspace active — sign in with Google, Meta, or your email account.
             </div>
           )}
 

@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/providers";
 import {
   ACTIVE_PLATFORMS,
+  USE_MOCKS,
   describeBlockReason,
   isSavedContactPaused,
   resolveEffectiveStatus,
@@ -68,7 +69,7 @@ export default function ControlsPage() {
           Auto-Reply Controls
         </h1>
         <p className="mt-1 text-[14px] text-ink-muted">
-          Exact mirror of <code className="font-mono text-[12px]">resolve_effective_status()</code>: <strong>Global → Platform → (workspace_id, platform, contact_id)</strong>. Higher toggles never overwrite saved contact states below them.
+          Three-level priority: <strong>Global → Platform → Contact</strong>. Higher switches pause replies immediately without overwriting individual contact preferences underneath.
         </p>
       </div>
 
@@ -99,6 +100,7 @@ export default function ControlsPage() {
           <Button
             variant={data.overview.global_paused ? "dark" : "outline"}
             size="sm"
+            disabled={!USE_MOCKS}
             onClick={() => {
               const next = !data.overview.global_paused;
               setGlobalPaused(next);
@@ -165,6 +167,7 @@ export default function ControlsPage() {
                   </span>
                   <Switch
                     checked={!isPaused}
+                    disabled={!USE_MOCKS}
                     onCheckedChange={(enabled) => {
                       setPlatformPaused(platform, !enabled);
                       notify({
@@ -192,12 +195,14 @@ export default function ControlsPage() {
       </section>
 
       {/* Cross-platform isolation callout */}
-      <div className="flex items-start gap-3 rounded-xl border border-line-strong bg-surface-2/65 px-4 py-3 text-[12.5px] text-ink-muted">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-        <p>
-          <strong>Look at Ahmed below:</strong> <code className="font-mono text-ink">Ahmed</code> on <strong>Instagram</strong> and <code className="font-mono text-ink">Ahmed</code> on <strong>Telegram</strong> are completely independent rows keyed by <code className="font-mono text-ink">(workspace_id, platform, contact_id)</code>. Right now Instagram is paused, so Instagram Ahmed shows <em>Saved: Active</em> alongside <em>Effective: Paused by Instagram</em> — while Telegram Ahmed stays active.
-        </p>
-      </div>
+      {data.overview.contacts.length > 0 && (
+        <div className="flex items-start gap-3 rounded-xl border border-line-strong bg-surface-2/65 px-4 py-3 text-[12.5px] text-ink-muted">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+          <p>
+            <strong>Per-channel isolation:</strong> Contacts with the same name across platforms (like <strong>Ahmed</strong> on Instagram and <strong>Ahmed</strong> on Telegram) are tracked separately per channel, so pausing one never pauses the other.
+          </p>
+        </div>
+      )}
 
       {/* Level 3: Per-contact table */}
       <section className="rounded-2xl border border-line bg-surface overflow-hidden">
@@ -214,7 +219,8 @@ export default function ControlsPage() {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, BSUID, handle..."
+                dir="auto"
+                placeholder="Search contact name or handle..."
                 className="h-9 w-48 sm:w-56 rounded-xl border border-line-strong bg-paper pl-8 pr-3 text-[12.5px] focus:border-accent"
               />
             </div>
@@ -252,9 +258,9 @@ export default function ControlsPage() {
               <tr>
                 <th className="px-5 py-3">Contact</th>
                 <th className="px-4 py-3">Platform</th>
-                <th className="px-4 py-3">Identifier / BSUID</th>
-                <th className="px-4 py-3">Saved State</th>
-                <th className="px-4 py-3">Effective State</th>
+                <th className="px-4 py-3">Account ID</th>
+                <th className="px-4 py-3">Contact Preference</th>
+                <th className="px-4 py-3">Active Status</th>
                 <th className="px-5 py-3 text-right">Contact Toggle</th>
               </tr>
             </thead>
@@ -269,7 +275,7 @@ export default function ControlsPage() {
                     className="transition-colors hover:bg-paper/70"
                   >
                     <td className="px-5 py-3.5">
-                      <p className="font-semibold text-ink">{contact.display_name}</p>
+                      <p dir="auto" className="font-semibold text-ink">{contact.display_name}</p>
                       <p
                         dir="auto"
                         className="mt-0.5 max-w-[210px] truncate text-[12px] text-ink-muted"
@@ -297,7 +303,7 @@ export default function ControlsPage() {
                       </p>
                       {contact.platform === "whatsapp" && (
                         <p className="text-ink-subtle text-[10.5px]">
-                          {contact.wa_id ? `wa_id: ${contact.wa_id}` : "BSUID only · wa_id: null"}
+                          {contact.wa_id ? `Phone ID: ${contact.wa_id}` : "Business-scoped username (no phone)"}
                         </p>
                       )}
                       {contact.handle && contact.platform !== "whatsapp" && (
@@ -317,7 +323,7 @@ export default function ControlsPage() {
                       <div className="space-y-1">
                         <Badge tone={effective.allowed ? "sage" : "crimson"}>
                           <ShieldCheck className="h-3 w-3" />
-                          {effective.allowed ? "Effective: Active" : "Effective: Paused"}
+                          {effective.allowed ? "Replying" : "Paused"}
                         </Badge>
                         {!effective.allowed && (
                           <p className="text-[11px] text-ink-muted">
@@ -333,6 +339,7 @@ export default function ControlsPage() {
                         </span>
                         <Switch
                           checked={!savedPaused}
+                          disabled={!USE_MOCKS}
                           onCheckedChange={() => {
                             toggleContactPaused({
                               workspace_id: contact.workspace_id,
@@ -342,8 +349,8 @@ export default function ControlsPage() {
                             notify({
                               title: `${contact.display_name} (${platformLabel(contact.platform)}) updated`,
                               description: !savedPaused
-                                ? "Saved state set to paused_manual."
-                                : "Saved state restored to active (higher scopes still apply).",
+                                ? "Auto-reply paused for this contact."
+                                : "Auto-reply resumed (higher platform/global pauses still apply).",
                               variant: "info",
                             });
                           }}
@@ -357,7 +364,11 @@ export default function ControlsPage() {
               {filteredContacts.length === 0 && (
                 <tr>
                   <td colSpan={6} className="px-5 py-10 text-center text-ink-muted">
-                    No contacts match your current filters.
+                    {data.overview.contacts.length === 0
+                      ? USE_MOCKS
+                        ? "No contacts loaded."
+                        : "No live contacts yet — controls activate once channels and webhooks are connected."
+                      : "No contacts match your current filters."}
                   </td>
                 </tr>
               )}

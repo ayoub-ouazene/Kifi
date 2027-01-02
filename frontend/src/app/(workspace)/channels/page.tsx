@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useToast } from "@/components/providers";
+import { USE_MOCKS } from "@/lib/api/client";
 import { ONBOARDING_SPECS } from "@/lib/api/onboarding";
 import type { ChannelConnection, PlatformOnboardingSpec } from "@/lib/api/types";
 import { useWorkspace } from "@/lib/store";
@@ -53,7 +54,7 @@ export default function ChannelsPage() {
           Channels & Onboarding
         </h1>
         <p className="mt-1 text-[14px] text-ink-muted">
-          Exact requirements, setup steps, and limits sourced from <code className="font-mono text-[12px]">backend/live_adapters/onboarding.py</code>.
+          Exact setup steps, account requirements, and platform limits before you connect each messaging channel.
         </p>
       </div>
 
@@ -81,28 +82,33 @@ export default function ChannelsPage() {
           type="button"
           variant={data.escalation_bot.linked ? "secondary" : "primary"}
           size="sm"
+          disabled={!USE_MOCKS}
           onClick={() => {
             toggleEscalationBotLinked();
             notify({
               title: data.escalation_bot.linked
-                ? "Escalation bot unlinked (mock)"
+                ? "Escalation bot unlinked (demo)"
                 : "Escalation bot linked via /start token",
               variant: data.escalation_bot.linked ? "warning" : "success",
             });
           }}
           className="shrink-0"
         >
-          {data.escalation_bot.linked ? "Unlink (demo)" : "Open /start link"}
+          {USE_MOCKS
+            ? data.escalation_bot.linked
+              ? "Unlink (demo)"
+              : "Open /start link"
+            : "Live link coming soon"}
           <ExternalLink className="h-3.5 w-3.5" />
         </Button>
       </section>
 
-      {/* Primary 4 Channel Cards */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        {data.channels.map((ch) => {
-          return (
+      {/* Primary 4 Channel Cards (or Setup Specs in Live Mode before connected) */}
+      {data.channels.length === 0 ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {ONBOARDING_SPECS.filter((s) => s.mode !== "mtproto").map((spec) => (
             <section
-              key={ch.id}
+              key={`${spec.platform}-${spec.mode}`}
               className="flex flex-col justify-between rounded-2xl border border-line bg-surface p-5 space-y-4"
             >
               <div className="space-y-3">
@@ -111,131 +117,182 @@ export default function ChannelsPage() {
                     <span
                       className={cn(
                         "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
-                        platformTint(ch.platform),
+                        platformTint(spec.platform),
                       )}
                     >
-                      <PlatformIcon platform={ch.platform} className="h-5 w-5" />
+                      <PlatformIcon platform={spec.platform} className="h-5 w-5" />
                     </span>
                     <div className="min-w-0">
                       <p className="text-[15.5px] font-semibold text-ink">
-                        {platformLabel(ch.platform)}
+                        {platformLabel(spec.platform)}
                       </p>
-                      <p className="truncate font-mono text-[11.5px] text-ink-subtle">
-                        {ch.account_label} · mode={ch.mode}
+                      <p className="text-[12px] text-ink-subtle">
+                        {spec.recommended ? "Recommended channel mode" : "Optional channel mode"}
                       </p>
                     </div>
                   </div>
-                  <StatusPill status={ch.status} />
+                  <Badge tone="neutral">Ready to connect</Badge>
                 </div>
-
                 <p className="text-[13px] leading-relaxed text-ink-muted">
-                  {ch.status_detail}
+                  {spec.account_requirement}
                 </p>
-
-                {/* Instagram mandatory mobile toggle callout */}
-                {ch.platform === "instagram" && (
-                  <div className="rounded-xl border border-[#e9c5b6] bg-accent-soft/75 p-3.5 space-y-2.5">
-                    <div className="flex items-start gap-2 text-[12.5px] text-ink">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                      <p>
-                        <strong>Mandatory mobile toggle:</strong> Instagram App → Settings → Messages and story replies → Message controls → Connected tools → <strong>Allow access to messages = ON</strong>.
-                      </p>
-                    </div>
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11.5px] font-mono text-ink-muted">
-                        <span>UTF-8 cap checker (1,000-byte limit)</span>
-                        <span className={igBytes > 1000 ? "text-crimson font-semibold" : "text-sage"}>
-                          {igBytes} / 1,000 bytes
-                        </span>
-                      </div>
-                      <input
-                        value={igTestText}
-                        onChange={(e) => setIgTestText(e.target.value)}
-                        dir="auto"
-                        aria-label="Instagram UTF-8 byte counter input"
-                        className="h-8 w-full rounded-lg border border-line-strong bg-surface px-2.5 text-[12px]"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* WhatsApp Oct 2026 free message meter + BSUID */}
-                {ch.platform === "whatsapp" && (
-                  <div className="rounded-xl border border-[#e4cfa1] bg-brass-soft/70 p-3.5 space-y-2">
-                    <div className="flex items-center justify-between text-[12px] font-medium text-ink">
-                      <span>Free monthly service messages (Oct 2026 policy)</span>
-                      <span className="font-mono">{waUsed} / 1,000</span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-surface">
-                      <div
-                        className={cn(
-                          "h-full transition-all",
-                          waPct >= 80 ? "bg-brass" : "bg-sage",
-                        )}
-                        style={{ width: `${waPct}%` }}
-                      />
-                    </div>
-                    <p className="text-[11.5px] text-ink-muted">
-                      Attach a card in Meta Billing Hub before hitting 1,000. Supports <strong>BSUID (<code className="font-mono">user_id</code>)</strong> contacts without phone numbers and Coexistence (<code className="font-mono">v2.24.17+</code>, 20 msg/s cap).
-                    </p>
-                  </div>
-                )}
-
-                {/* Telegram Secretary Mode details */}
-                {ch.platform === "telegram" && (
-                  <div className="rounded-xl border border-[#bddacd] bg-sage-soft/65 p-3 text-[12.5px] text-ink">
-                    <strong>No Telegram Premium required.</strong> Uses Secretary Mode (<code className="font-mono text-[11.5px]">Settings → Chat Automation</code>) with <strong>Reply to Messages</strong> only. Private 1:1 chats only · 1 bot per account · 24h window.
-                  </div>
-                )}
-
-                {/* Messenger Page rule */}
-                {ch.platform === "messenger" && (
-                  <div className="rounded-xl border border-line bg-paper p-3 text-[12.5px] text-ink-muted">
-                    <strong>Facebook Pages only</strong> (Admin / messaging task access required). Personal profiles, Professional Mode profiles, and Groups cannot connect.
-                  </div>
-                )}
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3.5">
-                <span className="font-mono text-[11px] text-ink-subtle">
-                  ID: {ch.external_id}
+              <div className="flex items-center justify-between gap-2 border-t border-line pt-3.5">
+                <span className="text-[12px] text-ink-subtle">
+                  Channel webhooks activate on server deployment
                 </span>
-                <div className="flex items-center gap-2">
-                  {ch.status === "action_required" && (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => {
-                        completeChannelAction(ch.id);
-                        notify({
-                          title: `${platformLabel(ch.platform)} marked connected`,
-                          description: "Mobile toggle confirmation recorded (mock mode).",
-                          variant: "success",
-                        });
-                      }}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Confirm ready
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => openSpecFor(ch)}
-                  >
-                    Setup guide & limits
-                  </Button>
-                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setActiveSpec(spec)}
+                >
+                  Setup guide &amp; limits
+                </Button>
               </div>
             </section>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {data.channels.map((ch) => {
+            return (
+              <section
+                key={ch.id}
+                className="flex flex-col justify-between rounded-2xl border border-line bg-surface p-5 space-y-4"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={cn(
+                          "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
+                          platformTint(ch.platform),
+                        )}
+                      >
+                        <PlatformIcon platform={ch.platform} className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[15.5px] font-semibold text-ink">
+                          {platformLabel(ch.platform)}
+                        </p>
+                        <p dir="auto" className="truncate font-mono text-[11.5px] text-ink-subtle">
+                          {ch.account_label}
+                        </p>
+                      </div>
+                    </div>
+                    <StatusPill status={ch.status} />
+                  </div>
+
+                  <p className="text-[13px] leading-relaxed text-ink-muted">
+                    {ch.status_detail}
+                  </p>
+
+                  {/* Instagram mandatory mobile toggle callout */}
+                  {ch.platform === "instagram" && (
+                    <div className="rounded-xl border border-[#e9c5b6] bg-accent-soft/75 p-3.5 space-y-2.5">
+                      <div className="flex items-start gap-2 text-[12.5px] text-ink">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                        <p>
+                          <strong>Mandatory mobile toggle:</strong> Instagram App → Settings → Messages and story replies → Message controls → Connected tools → <strong>Allow access to messages = ON</strong>.
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11.5px] font-mono text-ink-muted">
+                          <span>Message length check (1,000-byte limit)</span>
+                          <span className={igBytes > 1000 ? "text-crimson font-semibold" : "text-sage"}>
+                            {igBytes} / 1,000 bytes
+                          </span>
+                        </div>
+                        <input
+                          value={igTestText}
+                          onChange={(e) => setIgTestText(e.target.value)}
+                          dir="auto"
+                          aria-label="Instagram UTF-8 byte counter input"
+                          className="h-8 w-full rounded-lg border border-line-strong bg-surface px-2.5 text-[12px]"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* WhatsApp Oct 2026 free message meter */}
+                  {ch.platform === "whatsapp" && (
+                    <div className="rounded-xl border border-[#e4cfa1] bg-brass-soft/70 p-3.5 space-y-2">
+                      <div className="flex items-center justify-between text-[12px] font-medium text-ink">
+                        <span>Free monthly service messages</span>
+                        <span className="font-mono">{waUsed} / 1,000</span>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded-full bg-surface">
+                        <div
+                          className={cn(
+                            "h-full transition-all",
+                            waPct >= 80 ? "bg-brass" : "bg-sage",
+                          )}
+                          style={{ width: `${waPct}%` }}
+                        />
+                      </div>
+                      <p className="text-[11.5px] text-ink-muted">
+                        Attach a payment card in Meta Billing Hub before hitting 1,000 messages. Supports WhatsApp Business App Coexistence and business-scoped IDs.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Telegram Secretary Mode details */}
+                  {ch.platform === "telegram" && (
+                    <div className="rounded-xl border border-[#bddacd] bg-sage-soft/65 p-3 text-[12.5px] text-ink">
+                      <strong>No Telegram Premium required.</strong> Uses Secretary Mode (<code className="font-mono text-[11.5px]">Settings → Chat Automation</code>) with <strong>Reply to Messages</strong> only. Private 1:1 chats only · 1 bot per account · 24h window.
+                    </div>
+                  )}
+
+                  {/* Messenger Page rule */}
+                  {ch.platform === "messenger" && (
+                    <div className="rounded-xl border border-line bg-paper p-3 text-[12.5px] text-ink-muted">
+                      <strong>Facebook Pages only</strong> (Admin or messaging access required). Personal profiles, Professional Mode profiles, and Groups cannot connect.
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3.5">
+                  <span className="font-mono text-[11px] text-ink-subtle truncate max-w-[200px]">
+                    Account #{ch.external_id}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {ch.status === "action_required" && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                          completeChannelAction(ch.id);
+                          notify({
+                            title: `${platformLabel(ch.platform)} marked connected`,
+                            description: "Mobile toggle confirmation recorded (demo mode).",
+                            variant: "success",
+                          });
+                        }}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Confirm ready
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => openSpecFor(ch)}
+                    >
+                      Setup guide &amp; limits
+                    </Button>
+                  </div>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
 
       {/* Collapsed Advanced / Optional MTProto Panel */}
       <section className="rounded-2xl border border-line bg-surface overflow-hidden">
         <button
           type="button"
+          aria-expanded={mtprotoOpen}
           onClick={() => setMtprotoOpen((v) => !v)}
           className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left hover:bg-surface-2/40 transition-colors cursor-pointer"
         >
@@ -329,17 +386,17 @@ export default function ChannelsPage() {
                   Close
                 </Button>
                 <Button
+                  disabled={!USE_MOCKS}
                   onClick={() => {
                     notify({
-                      title: `${platformLabel(activeSpec.platform)} OAuth flow simulated`,
-                      description:
-                        "Set NEXT_PUBLIC_USE_MOCKS=false when Chouaib's live OAuth endpoints are running.",
+                      title: `${platformLabel(activeSpec.platform)} connection simulated`,
+                      description: "Channel connection flow runs in demo preview mode.",
                       variant: "info",
                     });
                     setActiveSpec(null);
                   }}
                 >
-                  Start connection flow
+                  {USE_MOCKS ? "Start connection flow" : "Live connection coming soon"}
                 </Button>
               </div>
             </div>

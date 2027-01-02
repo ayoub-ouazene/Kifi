@@ -1,3 +1,4 @@
+import { formatApiErrorMessage } from "@/lib/utils";
 import type {
   AutoReplyOverview,
   BehavioralRule,
@@ -160,14 +161,14 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const detail =
+    const rawDetail =
       typeof body?.detail === "string"
         ? body.detail
         : `Request failed (${res.status})`;
     if (res.status === 401) {
       clearAccessToken();
     }
-    throw new ApiError(detail, res.status);
+    throw new ApiError(formatApiErrorMessage(rawDetail, res.status), res.status);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -484,7 +485,7 @@ export async function listConversationsApi(
     is_selected: c.is_selected,
     first_message_at: c.first_message_at,
     last_message_at: c.last_message_at,
-    preview_text: `${c.message_count} cleaned messages in data_warehouse`,
+    preview_text: `${c.message_count} cleaned messages ready for training`,
   }));
 }
 
@@ -549,7 +550,16 @@ export async function* streamPlayground(
   script: DarijaScript,
   options?: { personaId?: string; forceEscalate?: boolean },
 ): AsyncGenerator<StreamEvent> {
-  if (!USE_MOCKS && options?.personaId) {
+  if (!USE_MOCKS) {
+    if (!options?.personaId) {
+      yield {
+        type: "error",
+        request_id: `err-${Date.now()}`,
+        code: "NO_PERSONA",
+        message: "Select or create a persona before testing in Playground.",
+      };
+      return;
+    }
     try {
       const resp = await apiFetch<GenerateReplyResponse>(
         `/api/v1/agents/${encodeURIComponent(options.personaId)}/generate-reply`,

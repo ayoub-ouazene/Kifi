@@ -6,7 +6,7 @@ import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { KifiLogo } from "@/components/brand-mark";
 import { Button } from "@/components/ui/button";
-import { getMeApi } from "@/lib/api/client";
+import { clearAccessToken, getMeApi } from "@/lib/api/client";
 
 export default function OAuthCompletePage() {
   const router = useRouter();
@@ -14,6 +14,7 @@ export default function OAuthCompletePage() {
 
   useEffect(() => {
     let active = true;
+    clearAccessToken();
     getMeApi()
       .then(() => {
         if (active) router.replace("/dashboard");
@@ -57,7 +58,7 @@ export default function OAuthCompletePage() {
             </h1>
             <p className="inline-flex items-center justify-center gap-1.5 text-[13px] text-ink-muted">
               <CheckCircle2 className="h-4 w-4 text-sage" />
-              Verifying session with FastAPI backend...
+              Verifying your workspace session...
             </p>
           </>
         )}

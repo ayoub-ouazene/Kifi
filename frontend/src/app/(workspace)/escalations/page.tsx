@@ -13,6 +13,7 @@ import { PlatformIcon, platformTint } from "@/components/brand-mark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers";
+import { USE_MOCKS } from "@/lib/api/client";
 import { useWorkspace } from "@/lib/store";
 import {
   cn,
@@ -43,15 +44,28 @@ export default function EscalationsPage() {
           Escalations
         </h1>
         <p className="mt-1 text-[14px] text-ink-muted">
-          Mirrors the one-time Telegram Escalation Bot state machine (<code className="font-mono text-[12px]">pending → resolved</code>). Once handled, actions lock permanently to prevent duplicate sends.
+          Review low-confidence or sensitive messages one by one. Each action sends once and locks to prevent duplicate replies.
         </p>
       </div>
+
+      {data.escalations.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-line-strong bg-surface px-6 py-12 text-center space-y-2">
+          <CheckCircle2 className="mx-auto h-6 w-6 text-sage" />
+          <p className="text-[14.5px] font-medium text-ink">
+            {USE_MOCKS ? "No pending escalations" : "No escalations in queue"}
+          </p>
+          <p className="text-[12.5px] text-ink-muted">
+            When a connected contact asks for pricing, private info, or needs human judgment, alerts appear here and in your Telegram Escalation Bot.
+          </p>
+        </div>
+      )}
 
       <div className="space-y-4">
         {data.escalations.map((esc) => {
           const isEditing = editingId === esc.id && esc.status !== "resolved";
           const draftText = drafts[esc.id] ?? "";
           const igBytes = utf8ByteLength(draftText);
+          const exceedsIgCap = esc.platform === "instagram" && igBytes > 1000;
 
           return (
             <section
@@ -76,16 +90,13 @@ export default function EscalationsPage() {
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-[16px] font-semibold text-ink">
+                      <h2 dir="auto" className="text-[16px] font-semibold text-ink">
                         {esc.contact_name}
                       </h2>
                       <span className="font-mono text-[11px] text-ink-subtle">
                         {platformLabel(esc.platform)} · {formatRelativeTime(esc.created_at)}
                       </span>
                     </div>
-                    <p className="font-mono text-[11px] text-ink-subtle truncate">
-                      {esc.id}
-                    </p>
                   </div>
                 </div>
 
@@ -128,15 +139,15 @@ export default function EscalationsPage() {
               {esc.suggested_draft ? (
                 <div className="rounded-xl border border-line bg-paper p-3.5">
                   <p className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-subtle mb-1">
-                    Optional suggested_draft
+                    Suggested draft
                   </p>
                   <p dir="auto" className="text-[13.5px] text-ink">
                     {esc.suggested_draft}
                   </p>
                 </div>
               ) : (
-                <p className="text-[12px] font-mono text-ink-subtle">
-                  No suggested_draft provided — Approve is hidden so you write or take over safely.
+                <p className="text-[12px] text-ink-subtle">
+                  No suggested draft provided — write your own reply or take over this chat.
                 </p>
               )}
 
@@ -179,13 +190,13 @@ export default function EscalationsPage() {
                     </Button>
                     <Button
                       size="sm"
-                      disabled={!draftText.trim()}
+                      disabled={!draftText.trim() || exceedsIgCap || !USE_MOCKS}
                       onClick={() => {
                         resolveEscalation(esc.id, "edit", draftText.trim());
                         setEditingId(null);
                         notify({
                           title: "Custom reply sent",
-                          description: `Delivered to ${esc.contact_name} on ${platformLabel(esc.platform)}. Buttons locked.`,
+                          description: `Delivered to ${esc.contact_name} on ${platformLabel(esc.platform)}.`,
                           variant: "success",
                         });
                       }}
@@ -193,6 +204,11 @@ export default function EscalationsPage() {
                       Send custom reply
                     </Button>
                   </div>
+                  {exceedsIgCap && (
+                    <p className="text-[12px] text-crimson">
+                      Instagram DMs cannot exceed 1,000 UTF-8 bytes ({igBytes} bytes). Shorten or split your message.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -203,6 +219,7 @@ export default function EscalationsPage() {
                     <Button
                       size="sm"
                       variant="primary"
+                      disabled={!USE_MOCKS}
                       onClick={() => {
                         resolveEscalation(esc.id, "approve");
                         setEditingId(null);
@@ -220,6 +237,7 @@ export default function EscalationsPage() {
                   <Button
                     size="sm"
                     variant="secondary"
+                    disabled={!USE_MOCKS}
                     onClick={() => startEdit(esc.id, esc.suggested_draft)}
                   >
                     <Edit3 className="h-3.5 w-3.5" />
@@ -228,12 +246,13 @@ export default function EscalationsPage() {
                   <Button
                     size="sm"
                     variant="danger"
+                    disabled={!USE_MOCKS}
                     onClick={() => {
                       resolveEscalation(esc.id, "take_over");
                       setEditingId(null);
                       notify({
                         title: `Taken over — ${esc.contact_name} paused`,
-                        description: `Auto-reply set to paused_manual on ${platformLabel(esc.platform)}.`,
+                        description: `Auto-reply paused on ${platformLabel(esc.platform)}.`,
                         variant: "warning",
                       });
                     }}
@@ -244,11 +263,17 @@ export default function EscalationsPage() {
                 </div>
               ) : (
                 <div className="space-y-3 border-t border-line pt-3.5">
-                  <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-muted">
+                  <div dir="auto" className="flex flex-wrap items-center gap-2 text-[13px] text-ink-muted">
                     <CheckCircle2 className="h-4 w-4 text-sage" />
                     <span>
                       Resolved via{" "}
-                      <strong className="text-ink">{esc.resolved_action}</strong>
+                      <strong className="text-ink">
+                        {esc.resolved_action === "take_over"
+                          ? "Take Over"
+                          : esc.resolved_action === "edit"
+                            ? "Custom Reply"
+                            : "Approved Draft"}
+                      </strong>
                       {esc.custom_reply_text ? ` — "${esc.custom_reply_text}"` : ""}
                     </span>
                   </div>
@@ -263,6 +288,7 @@ export default function EscalationsPage() {
                         <Button
                           size="sm"
                           variant="secondary"
+                          disabled={!USE_MOCKS}
                           onClick={() => {
                             decideEscalationAutoReply(esc.id, true);
                             notify({
@@ -278,11 +304,12 @@ export default function EscalationsPage() {
                         <Button
                           size="sm"
                           variant="danger"
+                          disabled={!USE_MOCKS}
                           onClick={() => {
                             decideEscalationAutoReply(esc.id, false);
                             notify({
                               title: `Auto-reply paused for ${esc.contact_name}`,
-                              description: "Saved as paused_manual. Re-enable anytime in Auto-Reply Controls.",
+                              description: "Re-enable anytime in Auto-Reply Controls.",
                               variant: "warning",
                             });
                           }}
@@ -295,8 +322,8 @@ export default function EscalationsPage() {
                   )}
 
                   {esc.auto_reply_decided && (
-                    <p className="text-[12px] font-mono text-ink-subtle">
-                      Follow-up locked: auto_reply_keep = {String(esc.auto_reply_keep)}
+                    <p className="text-[12px] text-ink-subtle">
+                      Future auto-reply: {esc.auto_reply_keep ? "Active" : "Paused"}
                     </p>
                   )}
                 </div>

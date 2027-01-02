@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Bot,
@@ -12,7 +13,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { streamPlayground } from "@/lib/api/client";
+import { USE_MOCKS, streamPlayground } from "@/lib/api/client";
 import type { DarijaScript, StreamEvent } from "@/lib/api/types";
 import { useWorkspace } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -43,27 +44,50 @@ export default function PlaygroundPage() {
     activePersona?.script_preference ?? "arabizi",
   );
   const [input, setInput] = useState("");
-  const [turns, setTurns] = useState<ChatTurn[]>([
-    {
-      id: "seed-1",
-      role: "user",
-      text: "Salam khoya, wach rak?",
-    },
-    {
-      id: "seed-2",
-      role: "assistant",
-      text: "",
-      bubbles: [
-        "Wa3likoum salam khoya, labas lhamdoullah!",
-        "Wach khassek exactement? 9olli w nchouflek dork.",
-      ],
-      confidence: 0.92,
-    },
-  ]);
+  const [turns, setTurns] = useState<ChatTurn[]>(() =>
+    USE_MOCKS
+      ? [
+          {
+            id: "seed-1",
+            role: "user",
+            text: "Salam khoya, wach rak?",
+          },
+          {
+            id: "seed-2",
+            role: "assistant",
+            text: "",
+            bubbles: [
+              "Wa3likoum salam khoya, labas lhamdoullah!",
+              "Wach khassek exactement? 9olli w nchouflek dork.",
+            ],
+            confidence: 0.92,
+          },
+        ]
+      : [],
+  );
   const [streamingText, setStreamingText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [showInspector, setShowInspector] = useState(true);
+
+  useEffect(() => {
+    if (activePersona) {
+      setScriptOverride(activePersona.script_preference);
+    }
+  }, [activePersona]);
+
+  function friendlyPlaygroundError(code: string, message: string): string {
+    if (code === "HTTP_409") {
+      return "This persona is not ready yet. Go to Chat Ingestion to upload and index at least 10 examples first.";
+    }
+    if (code === "HTTP_401") {
+      return "Your session expired. Sign in again to test replies.";
+    }
+    if (code === "HTTP_503" || code === "HTTP_502" || code === "NETWORK_ERROR") {
+      return "The AI reply engine is temporarily unreachable. Confirm the backend and RAG server are running.";
+    }
+    return message;
+  }
 
   async function sendMessage(text: string) {
     const trimmed = text.trim();
@@ -110,7 +134,7 @@ export default function PlaygroundPage() {
           {
             id: `err-${Date.now()}`,
             role: "error",
-            text: `[${event.code}] ${event.message}`,
+            text: friendlyPlaygroundError(event.code, event.message),
           },
         ]);
       } else if (event.type === "done") {
@@ -144,7 +168,7 @@ export default function PlaygroundPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-subtle">
-            RAG WebSocket Simulator
+            {USE_MOCKS ? "Simulated Reply Stream" : "Live Reply Engine"}
           </p>
           <h1 className="mt-1 font-display text-[30px] font-semibold tracking-[-0.03em] text-ink">
             Style Test Playground
@@ -160,14 +184,20 @@ export default function PlaygroundPage() {
               const next = data.personas.find((p) => p.id === id);
               if (next) setScriptOverride(next.script_preference);
             }}
+            disabled={data.personas.length === 0}
+            dir="auto"
             aria-label="Select persona"
             className="h-9 rounded-xl border border-line-strong bg-surface px-3 text-[12.5px] focus:border-accent"
           >
-            {data.personas.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
+            {data.personas.length === 0 ? (
+              <option value="">No persona available</option>
+            ) : (
+              data.personas.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.status})
+                </option>
+              ))
+            )}
           </select>
 
           <div className="flex rounded-xl border border-line-strong bg-surface p-0.5">
@@ -215,6 +245,20 @@ export default function PlaygroundPage() {
         ))}
       </div>
 
+      {!USE_MOCKS && activePersona && activePersona.status !== "ready" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e4cfa1] bg-brass-soft/80 px-4 py-3 text-[13px] text-ink">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-brass" />
+            <span>
+              <strong>{activePersona.name}</strong> is currently <strong>{activePersona.status}</strong>. Complete indexing in Chat Ingestion before running live replies.
+            </span>
+          </div>
+          <Link href="/ingestion">
+            <Button size="sm" variant="secondary">Open Chat Ingestion</Button>
+          </Link>
+        </div>
+      )}
+
       <div
         className={cn(
           "grid gap-5",
@@ -222,16 +266,18 @@ export default function PlaygroundPage() {
         )}
       >
         {/* Chat panel */}
-        <section className="flex flex-col rounded-2xl border border-line bg-surface overflow-hidden min-h-[520px]">
+        <section className="flex flex-col rounded-2xl border border-line bg-surface overflow-hidden h-[560px]">
           <div className="flex items-center justify-between border-b border-line bg-paper px-4 py-3">
-            <div className="flex items-center gap-2">
-              <Bot className="h-4 w-4 text-accent" />
-              <span dir="auto" className="text-[13.5px] font-semibold text-ink">
-                {activePersona?.name ?? "Persona"}
+            <div className="flex items-center gap-2 min-w-0">
+              <Bot className="h-4 w-4 shrink-0 text-accent" />
+              <span dir="auto" className="truncate text-[13.5px] font-semibold text-ink">
+                {activePersona?.name ?? "No persona"}
               </span>
-              <Badge tone="neutral" className="font-mono text-[10.5px]">
-                mode=playground
-              </Badge>
+              {activePersona && (
+                <Badge tone={activePersona.status === "ready" ? "sage" : "brass"} className="font-mono text-[10.5px]">
+                  {activePersona.status}
+                </Badge>
+              )}
             </div>
             <button
               type="button"
@@ -299,15 +345,15 @@ export default function PlaygroundPage() {
                       {turn.suggestedDraft ? (
                         <div className="rounded-xl border border-line bg-surface p-2.5">
                           <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-ink-subtle mb-1">
-                            Optional suggested_draft
+                            Suggested draft
                           </p>
                           <p dir="auto" className="text-[13px] text-ink">
                             {turn.suggestedDraft}
                           </p>
                         </div>
                       ) : (
-                        <p className="text-[11.5px] font-mono text-crimson">
-                          suggested_draft: null → Approve button hidden on Telegram alert
+                        <p className="text-[12px] text-crimson">
+                          Escalated for manual reply — write your own answer or pause this contact.
                         </p>
                       )}
                     </div>
@@ -375,10 +421,10 @@ export default function PlaygroundPage() {
             <div className="flex items-center justify-between border-b border-obsidian-line pb-3 mb-3">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-[#9ba8a0]">
-                  StreamEvent Frames
+                  Response Events
                 </p>
                 <p className="text-[11.5px] text-[#77847c]">
-                  backend/rag_bridge/schemas.py
+                  Real-time message &amp; escalation trace
                 </p>
               </div>
               <Badge tone="obsidian" className="font-mono text-[10px]">

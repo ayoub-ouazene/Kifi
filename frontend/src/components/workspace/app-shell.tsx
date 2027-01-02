@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -74,6 +74,20 @@ export function AppShell({ children }: { children: ReactNode }) {
   } = useWorkspace();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const currentNavLabel =
+    NAV_GROUPS.flatMap((g) => g.items).find(
+      (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
+    )?.label ?? "Workspace";
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileOpen]);
+
   const pendingEscalations = data.escalations.filter(
     (e) => e.status !== "resolved",
   ).length;
@@ -82,6 +96,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   ).length;
 
   function handleEmergencyToggle() {
+    if (!USE_MOCKS) {
+      notify({
+        title: "Live controls endpoint not connected yet",
+        description:
+          "Global pause syncs once live channel control routes are enabled on the server.",
+        variant: "info",
+      });
+      return;
+    }
     const next = !data.overview.global_paused;
     setGlobalPaused(next);
     notify({
@@ -168,6 +191,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <li key={item.href}>
                       <Link
                         href={item.href}
+                        aria-current={active ? "page" : undefined}
                         onClick={() => setMobileOpen(false)}
                         className={cn(
                           "flex items-center justify-between rounded-xl px-2.5 py-2 text-[13.5px] font-medium transition-colors",
@@ -226,8 +250,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <div className="flex items-center justify-between px-1 text-[12px] text-ink-subtle">
           <div className="min-w-0">
-            <p className="truncate font-medium text-ink">{data.user.name}</p>
-            <p className="truncate text-[11px]">{data.user.email ?? "Guest session"}</p>
+            <p dir="auto" className="truncate font-medium text-ink">
+              {data.user.name || "Guest"}
+            </p>
+            <p dir="auto" className="truncate text-[11px]">
+              {data.user.email ?? "Not signed in"}
+            </p>
           </div>
           {!USE_MOCKS ? (
             <button
@@ -258,7 +286,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Mobile slide-out drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspace navigation"
+          className="fixed inset-0 z-50 lg:hidden"
+        >
           <div
             className="absolute inset-0 bg-obsidian/45"
             onClick={() => setMobileOpen(false)}
@@ -282,16 +315,21 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Menu className="h-4 w-4" />
             </button>
+            <span className="truncate text-[14px] font-semibold text-ink sm:hidden">
+              {currentNavLabel}
+            </span>
             <div className="hidden sm:flex items-center gap-2">
               <Badge tone={USE_MOCKS ? "brass" : "sage"} className="font-mono text-[10.5px]">
                 <Activity className="h-3 w-3" />
-                {USE_MOCKS ? "Mock API Mode" : "Live FastAPI Mode"}
+                {USE_MOCKS ? "Demo Mode" : "Live Workspace"}
               </Badge>
-              <Badge tone={data.escalation_bot.linked ? "sage" : "neutral"}>
-                {data.escalation_bot.linked
-                  ? "Escalation Bot Connected"
-                  : "Escalation Bot Pending"}
-              </Badge>
+              {(USE_MOCKS || data.escalation_bot.linked) && (
+                <Badge tone={data.escalation_bot.linked ? "sage" : "neutral"}>
+                  {data.escalation_bot.linked
+                    ? "Escalation Bot Connected"
+                    : "Escalation Bot Pending"}
+                </Badge>
+              )}
             </div>
           </div>
 
@@ -300,6 +338,12 @@ export function AppShell({ children }: { children: ReactNode }) {
               type="button"
               variant={data.overview.global_paused ? "primary" : "outline"}
               size="sm"
+              disabled={!USE_MOCKS}
+              title={
+                USE_MOCKS
+                  ? undefined
+                  : "Available once live channel control routes are connected"
+              }
               onClick={handleEmergencyToggle}
               className={cn(
                 "rounded-full",
@@ -352,6 +396,20 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <div className="h-24 rounded-2xl skeleton-line" />
                 <div className="h-24 rounded-2xl skeleton-line" />
                 <div className="h-24 rounded-2xl skeleton-line" />
+              </div>
+            </div>
+          ) : !USE_MOCKS && authRequired ? (
+            <div className="rounded-2xl border border-line bg-surface p-8 text-center space-y-3">
+              <p className="font-display text-[20px] font-semibold text-ink">
+                Authentication required
+              </p>
+              <p className="mx-auto max-w-md text-[13.5px] text-ink-muted">
+                Please sign in to load your personas, chat ingestion archive, and workspace settings.
+              </p>
+              <div className="pt-1">
+                <Link href="/login">
+                  <Button size="sm">Go to sign in</Button>
+                </Link>
               </div>
             </div>
           ) : (

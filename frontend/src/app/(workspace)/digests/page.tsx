@@ -22,13 +22,13 @@ export default function DigestsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-subtle">
-            Sprint 7 · mode=&quot;summarize&quot;
+            Group Summaries
           </p>
           <h1 className="mt-1 font-display text-[30px] font-semibold tracking-[-0.03em] text-ink">
             Group Chat Digests
           </h1>
           <p className="mt-1 text-[14px] text-ink-muted">
-            Distill noisy Telegram and WhatsApp groups into 3–5 cited action bullets.
+            Distill busy Telegram and WhatsApp groups into clear cited action bullets.
           </p>
         </div>
 
@@ -77,7 +77,7 @@ export default function DigestsPage() {
                       <PlatformIcon platform={digest.platform} />
                     </span>
                     <div className="min-w-0">
-                      <h2 className="truncate text-[16px] font-semibold text-ink">
+                      <h2 dir="auto" className="truncate text-[16px] font-semibold text-ink">
                         {digest.group_name}
                       </h2>
                       <p className="font-mono text-[11px] text-ink-subtle">
@@ -119,7 +119,7 @@ export default function DigestsPage() {
                       </p>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-subtle">
                         <span className="font-mono">{b.source_tag}</span>
-                        <span className="inline-flex items-center gap-1">
+                        <span dir="auto" className="inline-flex items-center gap-1">
                           <Users className="h-3 w-3" />
                           {b.participants.join(", ")}
                         </span>

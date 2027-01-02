@@ -15,7 +15,7 @@ import { PlatformIcon, platformTint } from "@/components/brand-mark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers";
-import { resolveEffectiveStatus } from "@/lib/api/client";
+import { USE_MOCKS, resolveEffectiveStatus } from "@/lib/api/client";
 import { useWorkspace } from "@/lib/store";
 import { cn, formatDzd, formatRelativeTime, platformLabel } from "@/lib/utils";
 
@@ -35,6 +35,15 @@ export default function DashboardPage() {
   );
 
   function toggleGlobal() {
+    if (!USE_MOCKS) {
+      notify({
+        title: "Live controls endpoint not connected yet",
+        description:
+          "Global pause syncs once live channel control routes are enabled on the server.",
+        variant: "info",
+      });
+      return;
+    }
     const next = !data.overview.global_paused;
     setGlobalPaused(next);
     notify({
@@ -46,6 +55,8 @@ export default function DashboardPage() {
     });
   }
 
+  const firstName = data.user.name.trim().split(" ")[0];
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -54,8 +65,11 @@ export default function DashboardPage() {
           <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-subtle">
             Workspace Overview
           </p>
-          <h1 className="mt-1 font-display text-[30px] font-semibold tracking-[-0.03em] text-ink">
-            Salem {data.user.name.split(" ")[0]} — inbox health
+          <h1
+            dir="auto"
+            className="mt-1 font-display text-[30px] font-semibold tracking-[-0.03em] text-ink"
+          >
+            {firstName ? `Salem ${firstName} — inbox health` : "Workspace overview"}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -96,9 +110,11 @@ export default function DashboardPage() {
                 : "Auto-reply engine is armed with 3-level guardrails"}
             </h2>
             <p className="mt-0.5 text-[13px] text-ink-muted">
-              {data.overview.global_paused
-                ? "Your platform and per-contact rules are safely preserved underneath."
-                : `${effectivePausedContacts} of ${data.overview.contacts.length} contacts are effectively paused right now (global → platform → contact).`}
+              {!USE_MOCKS
+                ? "Live channel controls and webhooks are not connected yet."
+                : data.overview.global_paused
+                  ? "Your platform and per-contact rules are safely preserved underneath."
+                  : `${effectivePausedContacts} of ${data.overview.contacts.length} contacts are effectively paused right now (global → platform → contact).`}
             </p>
           </div>
         </div>
@@ -106,6 +122,7 @@ export default function DashboardPage() {
           type="button"
           variant={data.overview.global_paused ? "dark" : "outline"}
           size="sm"
+          disabled={!USE_MOCKS}
           onClick={toggleGlobal}
           className="shrink-0 bg-surface"
         >
@@ -125,7 +142,11 @@ export default function DashboardPage() {
 
       {/* Summary metrics */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <MetricCard label="Messages today" value={String(totalMessagesToday)} hint="Across 4 active channels" />
+        <MetricCard
+          label="Messages today"
+          value={USE_MOCKS ? String(totalMessagesToday) : "—"}
+          hint={USE_MOCKS ? "Across connected channels" : "Connect channels for live volume"}
+        />
         <MetricCard
           label="Pending escalations"
           value={String(pendingEscalations.length)}
@@ -135,12 +156,12 @@ export default function DashboardPage() {
         <MetricCard
           label="Ready personas"
           value={`${data.personas.filter((p) => p.status === "ready").length} / ${data.personas.length}`}
-          hint="Verified via Qdrant check"
+          hint="Verified for auto-reply"
         />
         <MetricCard
-          label="DZD Wallet"
+          label="Wallet balance"
           value={formatDzd(data.user.g_balance)}
-          hint="Chargily Pay V2 prepaid"
+          hint="Prepaid DZD credits"
         />
       </section>
 
@@ -158,43 +179,52 @@ export default function DashboardPage() {
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {data.channels.map((ch) => {
-            const paused = data.overview.platform_paused[ch.platform];
-            return (
-              <Link
-                key={ch.id}
-                href="/channels"
-                className="group rounded-2xl border border-line bg-surface p-4 transition-colors hover:border-line-strong"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={cn(
-                      "inline-flex h-8 w-8 items-center justify-center rounded-xl",
-                      platformTint(ch.platform),
-                    )}
-                  >
-                    <PlatformIcon platform={ch.platform} />
-                  </span>
-                  <ChannelBadge status={ch.status} paused={paused} />
-                </div>
-                <p className="mt-3 text-[14px] font-semibold text-ink">
-                  {platformLabel(ch.platform)}
-                </p>
-                <p className="truncate text-[12px] text-ink-muted">
-                  {ch.account_label}
-                </p>
-                <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink-subtle line-clamp-2">
-                  {ch.status_detail}
-                </p>
-                <div className="mt-3 flex items-center justify-between border-t border-line pt-2.5 font-mono text-[11px] text-ink-subtle">
-                  <span>{ch.messages_today} msgs today</span>
-                  <span>{ch.last_event_at ? formatRelativeTime(ch.last_event_at) : "—"}</span>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
+        {data.channels.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-line-strong bg-surface p-6 text-center space-y-2">
+            <p className="text-[14px] font-medium text-ink">No social channels connected yet</p>
+            <p className="text-[12.5px] text-ink-muted">
+              Train a persona in Chat Ingestion first, or preview platform setup steps under Channels.
+            </p>
+          </div>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {data.channels.map((ch) => {
+              const paused = data.overview.platform_paused[ch.platform];
+              return (
+                <Link
+                  key={ch.id}
+                  href="/channels"
+                  className="group rounded-2xl border border-line bg-surface p-4 transition-colors hover:border-line-strong"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        "inline-flex h-8 w-8 items-center justify-center rounded-xl",
+                        platformTint(ch.platform),
+                      )}
+                    >
+                      <PlatformIcon platform={ch.platform} />
+                    </span>
+                    <ChannelBadge status={ch.status} paused={paused} />
+                  </div>
+                  <p className="mt-3 text-[14px] font-semibold text-ink">
+                    {platformLabel(ch.platform)}
+                  </p>
+                  <p dir="auto" className="truncate text-[12px] text-ink-muted">
+                    {ch.account_label}
+                  </p>
+                  <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink-subtle line-clamp-2">
+                    {ch.status_detail}
+                  </p>
+                  <div className="mt-3 flex items-center justify-between border-t border-line pt-2.5 font-mono text-[11px] text-ink-subtle">
+                    <span>{ch.messages_today} msgs today</span>
+                    <span>{ch.last_event_at ? formatRelativeTime(ch.last_event_at) : "—"}</span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Two-column lower grid */}
@@ -240,7 +270,7 @@ export default function DashboardPage() {
                       >
                         <PlatformIcon platform={esc.platform} className="h-3.5 w-3.5" />
                       </span>
-                      <span className="truncate text-[13.5px] font-semibold text-ink">
+                      <span dir="auto" className="truncate text-[13.5px] font-semibold text-ink">
                         {esc.contact_name}
                       </span>
                     </div>
@@ -274,35 +304,47 @@ export default function DashboardPage() {
               Manage all
             </Link>
           </div>
-          <ul className="space-y-3">
-            {data.personas.map((persona) => (
-              <li
-                key={persona.id}
-                className="rounded-xl border border-line bg-paper p-3.5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p dir="auto" className="truncate text-[14px] font-semibold text-ink">
-                      {persona.name}
-                    </p>
-                    <p className="mt-0.5 text-[12px] text-ink-muted">
-                      {persona.script_preference === "arabic"
-                        ? "Arabic script"
-                        : "Arabizi script"}{" "}
-                      · {persona.indexed_examples} examples · {persona.behavioral_rules.length} rules
-                    </p>
+          {data.personas.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-line-strong bg-paper px-4 py-8 text-center space-y-2.5">
+              <p className="text-[13.5px] font-medium text-ink">No personas yet</p>
+              <p className="text-[12.5px] text-ink-muted">
+                Create your first Darija persona, add rules, and upload chat exports.
+              </p>
+              <Link href="/personas" className="inline-block pt-1">
+                <Button size="sm">Create persona</Button>
+              </Link>
+            </div>
+          ) : (
+            <ul className="space-y-3">
+              {data.personas.map((persona) => (
+                <li
+                  key={persona.id}
+                  className="rounded-xl border border-line bg-paper p-3.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p dir="auto" className="truncate text-[14px] font-semibold text-ink">
+                        {persona.name}
+                      </p>
+                      <p className="mt-0.5 text-[12px] text-ink-muted">
+                        {persona.script_preference === "arabic"
+                          ? "Arabic script"
+                          : "Arabizi script"}{" "}
+                        · {persona.indexed_examples} examples · {persona.behavioral_rules.length} rules
+                      </p>
+                    </div>
+                    <PersonaBadge status={persona.status} />
                   </div>
-                  <PersonaBadge status={persona.status} />
-                </div>
-                {persona.verification && !persona.verification.passed && (
-                  <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-brass-soft px-2.5 py-1.5 text-[11.5px] text-brass">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{persona.verification.failures[0]}</span>
-                  </p>
-                )}
-              </li>
-            ))}
-          </ul>
+                  {persona.verification && !persona.verification.passed && (
+                    <p dir="auto" className="mt-2 flex items-start gap-1.5 rounded-lg bg-brass-soft px-2.5 py-1.5 text-[11.5px] text-brass">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{persona.verification.failures[0]}</span>
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
     </div>
