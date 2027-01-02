@@ -17,6 +17,7 @@ from app.services.indexing_queue import (
     IndexingJobDispatcher,
 )
 from app.services.state_store import (
+    RedisStateStore,
     StateStore,
     create_state_store,
     resolve_reachable_state_store,
@@ -104,6 +105,9 @@ def create_app(
                 session_factory=session_factory,
                 rag_bridge=application.state.rag_bridge,
                 settings=settings,
+                redis_enabled=isinstance(
+                    application.state.state_store, RedisStateStore
+                ),
             )
         try:
             yield
