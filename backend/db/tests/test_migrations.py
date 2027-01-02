@@ -51,6 +51,7 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     assert {
         "users",
         "personas",
+        "persona_privacy_settings",
         "behavioral_rules",
         "indexing_jobs",
         "accounts",
@@ -71,7 +72,17 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
     # 2. Verify Alembic detects zero schema drift against Base.metadata.
     command.check(cfg)
 
-    # 3. Downgrade one revision (drops indexing_jobs, keeps behavioral_rules).
+    # 3. Downgrade one revision (drops persona_privacy_settings, keeps indexing_jobs).
+    command.downgrade(cfg, "-1")
+
+    sync_engine = create_engine(f"sqlite:///{db_file}")
+    tables_rev7 = set(inspect(sync_engine).get_table_names())
+    sync_engine.dispose()
+
+    assert "persona_privacy_settings" not in tables_rev7
+    assert "indexing_jobs" in tables_rev7
+
+    # 4. Downgrade one more revision (drops indexing_jobs, keeps behavioral_rules).
     command.downgrade(cfg, "-1")
 
     sync_engine = create_engine(f"sqlite:///{db_file}")
@@ -159,6 +170,7 @@ def test_migration_upgrade_check_and_downgrade(tmp_path, monkeypatch):
         "users",
         "workspaces",
         "personas",
+        "persona_privacy_settings",
         "behavioral_rules",
         "indexing_jobs",
         "accounts",
