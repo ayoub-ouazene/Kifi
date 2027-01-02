@@ -1,8 +1,11 @@
 """Social integration routes for Telegram, Reddit, ZIP upload, and data_warehouse."""
 
+import hashlib
 import io
 import ipaddress
 import logging
+import os
+import secrets
 import uuid
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -23,6 +26,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import RedirectResponse
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, is_allowed_redirect_url
@@ -41,6 +45,9 @@ from app.schemas.integrations import (
     IndexingJobResponse,
     RagIndexRequest,
     RedditIngestRequest,
+    TelegramBotLinkResponse,
+    TelegramBotStatusResponse,
+    TelegramBotUnlinkResponse,
     TelegramCancelCodeResponse,
     TelegramChallengeRequest,
     TelegramDialogsResponse,
@@ -80,9 +87,11 @@ from app.services.social_store import (
 from app.services.state_store import StateStore
 from auth import generate_state, verify_state
 from db.models import (
+    BusinessConnection,
     IndexingJobType,
     SocialConnectionStatus,
     SocialProvider,
+    TelegramLinkToken,
     User,
 )
 from ingestion.zip_parser import (
@@ -563,6 +572,118 @@ async def telegram_ingest(
         items_total=len(dialogs),
         handler=_run_telegram_ingest,
     )
+
+
+_SENSITIVE_BUSINESS_RIGHTS: tuple[str, ...] = (
+    "can_edit_name",
+    "can_edit_bio",
+    "can_edit_profile_photo",
+    "can_edit_username",
+    "can_change_gift_settings",
+    "can_view_gifts_and_stars",
+    "can_convert_gifts_to_stars",
+    "can_transfer_and_upgrade_gifts",
+    "can_transfer_stars",
+    "can_manage_stories",
+    "can_delete_sent_messages",
+    "can_delete_all_messages",
+)
+
+
+def _bot_usernames() -> tuple[str | None, str | None]:
+    esc = os.getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@") or None
+    biz = os.getenv("TELEGRAM_BUSINESS_BOT_USERNAME", "").strip().lstrip("@") or None
+    return esc, biz
+
+
+@router.post("/telegram/bot-link", response_model=TelegramBotLinkResponse)
+async def create_telegram_bot_link(
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> TelegramBotLinkResponse:
+    """Create a one-time SHA-256 hashed ``/start <token>`` deep link for Telegram bots."""
+    raw_token = secrets.token_urlsafe(24)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(minutes=10)
+
+    await session.execute(
+        delete(TelegramLinkToken).where(
+            TelegramLinkToken.user_id == current_user.id,
+            TelegramLinkToken.used_at.is_(None),
+        )
+    )
+    session.add(
+        TelegramLinkToken(
+            token=token_hash,
+            user_id=current_user.id,
+            expires_at=expires_at,
+        )
+    )
+    await session.commit()
+
+    esc_user, biz_user = _bot_usernames()
+    return TelegramBotLinkResponse(
+        linked=current_user.telegram_chat_id is not None,
+        telegram_username=current_user.telegram_username,
+        expires_at=expires_at,
+        escalation_bot_username=esc_user,
+        escalation_bot_url=(
+            f"https://t.me/{esc_user}?start={raw_token}" if esc_user else None
+        ),
+        business_bot_username=biz_user,
+        business_bot_url=(
+            f"https://t.me/{biz_user}?start={raw_token}" if biz_user else None
+        ),
+    )
+
+
+@router.get("/telegram/bot-status", response_model=TelegramBotStatusResponse)
+async def get_telegram_bot_status(
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> TelegramBotStatusResponse:
+    """Return Telegram Escalation Bot link and Secretary Mode Chat Automation status."""
+    esc_user, biz_user = _bot_usernames()
+    conn = await session.scalar(
+        select(BusinessConnection)
+        .where(BusinessConnection.workspace_id == current_user.id)
+        .order_by(BusinessConnection.updated_at.desc())
+    )
+    rights = dict(conn.rights or {}) if conn is not None else {}
+    extra_rights = [
+        field for field in _SENSITIVE_BUSINESS_RIGHTS if bool(rights.get(field))
+    ]
+    is_enabled = bool(conn.is_enabled) if conn is not None else False
+    return TelegramBotStatusResponse(
+        linked=current_user.telegram_chat_id is not None,
+        telegram_chat_id=current_user.telegram_chat_id,
+        telegram_username=current_user.telegram_username,
+        escalation_bot_username=esc_user,
+        business_bot_username=biz_user,
+        business_connected=is_enabled,
+        business_can_reply=bool(is_enabled and conn is not None and conn.can_reply),
+        business_connection_id=conn.business_connection_id if conn is not None else None,
+        extra_rights_warning=extra_rights,
+    )
+
+
+@router.delete("/telegram/bot-link", response_model=TelegramBotUnlinkResponse)
+async def unlink_telegram_bots(
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> TelegramBotUnlinkResponse:
+    """Clear the workspace's linked Telegram chat and unused link tokens."""
+    current_user.telegram_chat_id = None
+    current_user.telegram_username = None
+    await session.execute(
+        delete(TelegramLinkToken).where(
+            TelegramLinkToken.user_id == current_user.id,
+            TelegramLinkToken.used_at.is_(None),
+        )
+    )
+    await session.commit()
+    return TelegramBotUnlinkResponse(linked=False)
 
 
 @router.get("/reddit/login")

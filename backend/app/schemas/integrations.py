@@ -202,3 +202,36 @@ class RagIndexResponse(BaseModel):
     persona_id: uuid.UUID
     conversations_indexed: int
     messages_indexed: int
+
+
+class TelegramBotLinkResponse(BaseModel):
+    """Deep-link URLs and token metadata for binding a user's Telegram chat."""
+
+    linked: bool
+    telegram_username: str | None = None
+    expires_at: datetime
+    escalation_bot_username: str | None = None
+    escalation_bot_url: str | None = None
+    business_bot_username: str | None = None
+    business_bot_url: str | None = None
+
+
+class TelegramBotStatusResponse(BaseModel):
+    """Current Telegram Escalation Bot link and Business Bot Chat Automation state."""
+
+    linked: bool
+    telegram_chat_id: int | None = None
+    telegram_username: str | None = None
+    escalation_bot_username: str | None = None
+    business_bot_username: str | None = None
+    business_connected: bool = False
+    business_can_reply: bool = False
+    business_connection_id: str | None = None
+    extra_rights_warning: list[str] = Field(default_factory=list)
+
+
+class TelegramBotUnlinkResponse(BaseModel):
+    """Confirmation returned after clearing a workspace's Telegram chat binding."""
+
+    linked: bool = False
+

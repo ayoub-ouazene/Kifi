@@ -1,9 +1,14 @@
 """Injectable Protocols and lightweight in-memory defaults for live adapters."""
 
 import asyncio
+import logging
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
+
+from pydantic import ValidationError
+from redis.exceptions import RedisError
 
 from telegram_bot.auto_reply import ContactKey
 
@@ -15,7 +20,9 @@ from .schemas import (
     OutgoingReplyResult,
 )
 
-BurstFlushCallback = Callable[[list[IncomingMessageEvent]], Awaitable[None]]
+logger = logging.getLogger(__name__)
+
+BurstFlushCallback = Callable[[list[IncomingMessageEvent]], Awaitable[Any]]
 
 
 class AccountResolver(Protocol):
@@ -299,6 +306,109 @@ class SlidingWindowDebouncer:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+
+
+class ServerlessDebouncer:
+    """Serverless-safe ``BurstDebouncer`` for Vercel / stateless runtimes.
+
+    Never leaves orphan ``asyncio.create_task`` timers behind after HTTP `200`.
+    When *redis_client* is supplied and ``debounce_seconds > 0``, incoming bursts
+    are buffered in Redis and flushed cleanly by the latest arriving invocation;
+    when Redis is unconfigured or unavailable, events flush immediately inline.
+    """
+
+    def __init__(
+        self,
+        *,
+        debounce_seconds: float = 3.0,
+        max_burst_messages: int = 10,
+        redis_client: Any | None = None,
+        owns_redis: bool = False,
+        key_prefix: str = "kifi:burst",
+    ) -> None:
+        """Initialize serverless debounce window, burst cap, and optional Redis client."""
+        self._debounce_seconds = max(0.0, debounce_seconds)
+        self._max_burst_messages = max(1, max_burst_messages)
+        self._redis = redis_client
+        self._owns_redis = owns_redis
+        self._key_prefix = key_prefix.strip(":") or "kifi:burst"
+
+    def _keys_for(self, event: IncomingMessageEvent) -> tuple[str, str]:
+        base = f"{self._key_prefix}:{event.workspace_id}:{event.platform}:{event.contact_id}"
+        return f"{base}:events", f"{base}:gen"
+
+    async def submit(
+        self,
+        event: IncomingMessageEvent,
+        flush_cb: BurstFlushCallback,
+    ) -> None:
+        """Coalesce via Redis when available, or flush inline before request exit."""
+        if self._redis is None or self._debounce_seconds <= 0:
+            await flush_cb([event])
+            return
+
+        events_key, gen_key = self._keys_for(event)
+        my_gen = uuid.uuid4().hex
+        ttl = max(30, int(self._debounce_seconds * 4) + 15)
+
+        try:
+            await self._redis.rpush(events_key, event.model_dump_json())
+            await self._redis.expire(events_key, ttl)
+            await self._redis.set(gen_key, my_gen, ex=ttl)
+            queued_len = int(await self._redis.llen(events_key) or 0)
+        except (OSError, RedisError, TimeoutError, TypeError, ValueError) as exc:
+            logger.warning(
+                "ServerlessDebouncer Redis write failed (%s); flushing inline", exc
+            )
+            await flush_cb([event])
+            return
+
+        if queued_len < self._max_burst_messages:
+            await asyncio.sleep(min(self._debounce_seconds, 5.0))
+
+        try:
+            raw_gen = await self._redis.get(gen_key)
+            current_gen = (
+                raw_gen.decode("utf-8")
+                if isinstance(raw_gen, (bytes, bytearray))
+                else raw_gen
+            )
+            if current_gen != my_gen:
+                return
+            raw_items = await self._redis.lrange(events_key, 0, -1)
+            await self._redis.delete(events_key, gen_key)
+        except (OSError, RedisError, TimeoutError, TypeError, ValueError) as exc:
+            logger.warning(
+                "ServerlessDebouncer Redis claim failed (%s); flushing current event",
+                exc,
+            )
+            await flush_cb([event])
+            return
+
+        burst: list[IncomingMessageEvent] = []
+        for raw in raw_items or []:
+            try:
+                text = (
+                    raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+                )
+                burst.append(IncomingMessageEvent.model_validate_json(text))
+            except (UnicodeDecodeError, ValidationError, ValueError) as exc:
+                logger.warning("Skipping malformed buffered burst item: %s", exc)
+        if not burst:
+            burst = [event]
+        await flush_cb(burst)
+
+    async def shutdown(self) -> None:
+        """Close the owned Redis client cleanly if constructed internally."""
+        if self._redis is not None and self._owns_redis:
+            close_fn = getattr(self._redis, "aclose", None) or getattr(
+                self._redis, "close", None
+            )
+            if close_fn is not None:
+                res = close_fn()
+                if asyncio.iscoroutine(res):
+                    await res
+            self._redis = None
 
 
 class PlatformOutboundSender(Protocol):

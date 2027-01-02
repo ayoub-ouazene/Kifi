@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from app.config import Settings
 from app.dependencies import get_app_settings, get_rag_bridge, get_session_factory
+from app.services.state_store import RedisStateStore
 from app.services.webhook_runtime import WebhookRuntime, build_webhook_runtime
 from live_adapters import meta as live_meta
 from live_adapters.exceptions import WebhookSignatureError, WebhookVerificationError
@@ -57,7 +58,18 @@ def get_webhook_runtime(
             get_session_factory, get_session_factory
         )
         session_factory = factory_dep()
-        runtime = build_webhook_runtime(session_factory, rag_bridge, settings)
+        state_store = getattr(request.app.state, "state_store", None)
+        redis_enabled = (
+            isinstance(state_store, RedisStateStore)
+            if state_store is not None
+            else None
+        )
+        runtime = build_webhook_runtime(
+            session_factory,
+            rag_bridge,
+            settings,
+            redis_enabled=redis_enabled,
+        )
         request.app.state.webhook_runtime = runtime
     return runtime
 

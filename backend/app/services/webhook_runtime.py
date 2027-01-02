@@ -13,6 +13,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+from aiogram import Dispatcher
+from redis.asyncio import Redis
 from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -48,6 +50,7 @@ from live_adapters import (
     WhatsAppCloudSender,
 )
 from live_adapters.config import settings as live_defaults
+from live_adapters.interfaces import BurstDebouncer, ServerlessDebouncer
 from live_adapters.schemas import (
     BusinessConnectionRecord,
     EscalationContext,
@@ -71,6 +74,7 @@ from telegram_bot import (
     normalize_platform,
     resolve_effective_status,
 )
+from telegram_bot.storage import create_bot_fsm_storage, is_valid_redis_url
 
 logger = logging.getLogger(__name__)
 
@@ -1393,6 +1397,13 @@ class WebhookRuntime:
                     elif self.business_adapter is not None:
                         await self.business_adapter.stop()
                 finally:
+                    if self.escalation_bot is not None:
+                        storage = getattr(
+                            self.escalation_bot.dispatcher, "storage", None
+                        )
+                        close_fn = getattr(storage, "close", None)
+                        if close_fn is not None:
+                            await close_fn()
                     clients = list(self.owned_clients)
                     self.owned_clients.clear()
                     for client in clients:
@@ -1403,6 +1414,8 @@ def build_webhook_runtime(
     session_factory: async_sessionmaker[AsyncSession],
     rag_bridge: RAGWebSocketBridge,
     settings: Settings | None = None,
+    *,
+    redis_enabled: bool | None = None,
 ) -> WebhookRuntime:
     """Construct the async SQLAlchemy stores, pipeline, and optional Telegram handlers."""
     resolved_settings = settings if settings is not None else get_settings()
@@ -1462,10 +1475,44 @@ def build_webhook_runtime(
     max_burst_messages = _parse_int_env(
         "LIVE_MAX_BURST_MESSAGES", live_defaults.live_max_burst_messages
     )
-    debouncer = SlidingWindowDebouncer(
-        debounce_seconds=debounce_seconds,
-        max_burst_messages=max_burst_messages,
+    use_redis = (
+        redis_enabled
+        if redis_enabled is not None
+        else (
+            not resolved_settings.use_in_memory_state_store
+            and is_valid_redis_url(resolved_settings.redis_url)
+        )
     )
+    is_serverless = _parse_bool_env("VERCEL", False) or _parse_bool_env(
+        "LIVE_SERVERLESS_MODE", False
+    )
+    debounce_mode = os.getenv("LIVE_DEBOUNCE_MODE", "").strip().lower()
+    use_serverless_debouncer = debounce_mode in {"serverless", "inline"} or (
+        debounce_mode != "timer" and is_serverless
+    )
+
+    debouncer: BurstDebouncer
+    if use_serverless_debouncer:
+        burst_redis = (
+            Redis.from_url(resolved_settings.redis_url, decode_responses=True)
+            if (
+                use_redis
+                and debounce_mode != "inline"
+                and is_valid_redis_url(resolved_settings.redis_url)
+            )
+            else None
+        )
+        debouncer = ServerlessDebouncer(
+            debounce_seconds=debounce_seconds,
+            max_burst_messages=max_burst_messages,
+            redis_client=burst_redis,
+            owns_redis=burst_redis is not None,
+        )
+    else:
+        debouncer = SlidingWindowDebouncer(
+            debounce_seconds=debounce_seconds,
+            max_burst_messages=max_burst_messages,
+        )
 
     pipeline = LiveMessagePipeline(
         account_resolver=account_resolver,
@@ -1516,6 +1563,10 @@ def build_webhook_runtime(
     )
 
     if esc_token:
+        esc_storage = create_bot_fsm_storage(
+            resolved_settings.redis_url,
+            use_in_memory=not use_redis,
+        )
         escalation_bot = TelegramEscalationBot(
             bot_token=esc_token,
             bot_username=esc_username,
@@ -1524,6 +1575,7 @@ def build_webhook_runtime(
             on_auto_reply_decision=runtime.on_auto_reply_decision,
             state_store=escalation_store,
             control_store=control_store,
+            dispatcher=Dispatcher(storage=esc_storage),
         )
         runtime.escalation_bot = escalation_bot
         pipeline._escalation_bot = escalation_bot
