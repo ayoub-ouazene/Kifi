@@ -171,10 +171,37 @@ export interface PlatformOnboardingSpec {
   mode: string;
   display_name: string;
   recommended: boolean;
+  availability?: "active" | "deferred_preview";
   account_requirement: string;
   setup_steps: string[];
   known_limits: string[];
   note_for_launch: string | null;
+}
+
+export interface TelegramBotLinkResponse {
+  linked: boolean;
+  telegram_username: string | null;
+  expires_at: string;
+  escalation_bot_username: string | null;
+  escalation_bot_url: string | null;
+  business_bot_username: string | null;
+  business_bot_url: string | null;
+}
+
+export interface TelegramBotStatusResponse {
+  linked: boolean;
+  telegram_chat_id: number | null;
+  telegram_username: string | null;
+  escalation_bot_username: string | null;
+  business_bot_username: string | null;
+  business_connected: boolean;
+  business_can_reply: boolean;
+  business_connection_id: string | null;
+  extra_rights_warning: string[];
+}
+
+export interface TelegramBotUnlinkResponse {
+  linked: boolean;
 }
 
 export interface ChannelConnection {
@@ -268,6 +295,14 @@ export interface WorkspaceSnapshot {
     telegram_username: string | null;
     telegram_chat_id: number | null;
     bot_handle: string;
+    business_bot_handle?: string;
+    business_connected?: boolean;
+    business_can_reply?: boolean;
+    business_connection_id?: string | null;
+    extra_rights_warning?: string[];
+    link_url?: string | null;
+    link_expires_at?: string | null;
+    live_api_available?: boolean;
   };
   overview: AutoReplyOverview;
   escalations: EscalationRecord[];

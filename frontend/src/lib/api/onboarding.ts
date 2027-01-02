@@ -10,6 +10,7 @@ export const ONBOARDING_SPECS: PlatformOnboardingSpec[] = [
     mode: "business_bot",
     display_name: "Telegram — Connected Auto-Reply Bot",
     recommended: true,
+    availability: "active",
     account_requirement:
       "Any personal Telegram account (free — no Telegram Premium required). No bot creation needed; connect Kifi's central Kifi Auto-Reply bot.",
     setup_steps: [
@@ -33,6 +34,7 @@ export const ONBOARDING_SPECS: PlatformOnboardingSpec[] = [
     mode: "mtproto",
     display_name: "Telegram — Personal Account via MTProto (Optional)",
     recommended: false,
+    availability: "active",
     account_requirement:
       "Personal Telegram account with phone number access (and 2FA cloud password if enabled).",
     setup_steps: [
@@ -52,6 +54,7 @@ export const ONBOARDING_SPECS: PlatformOnboardingSpec[] = [
     mode: "facebook_page",
     display_name: "Facebook Page (Messenger)",
     recommended: true,
+    availability: "deferred_preview",
     account_requirement:
       "A Facebook Page (public/accessible) where you hold Admin or messaging task access. Personal Facebook profiles, Professional Mode profiles, and Groups are NOT supported.",
     setup_steps: [
@@ -65,13 +68,14 @@ export const ONBOARDING_SPECS: PlatformOnboardingSpec[] = [
       "1 private reply per post comment within 7 days.",
     ],
     note_for_launch:
-      "Public onboarding requires Meta App Review (Advanced Access), Business Verification, Privacy Policy / Terms / Data Deletion URLs, and Live Mode. Test-role accounts work during development.",
+      "Meta auto-reply on Messenger is currently deferred/unavailable for public users pending Meta Business Verification, App Review, and publication (development preview only; students are not claimed categorically ineligible). Telegram Connected Auto-Reply Bot is the active automated channel.",
   },
   {
     platform: "instagram",
     mode: "instagram_login",
     display_name: "Instagram",
     recommended: true,
+    availability: "deferred_preview",
     account_requirement:
       "Instagram Professional account (Business or Creator). Personal accounts cannot connect; switching inside Instagram is free.",
     setup_steps: [
@@ -88,13 +92,14 @@ export const ONBOARDING_SPECS: PlatformOnboardingSpec[] = [
       "Human escalation required by Meta (covered by Kifi Escalation Bot).",
     ],
     note_for_launch:
-      "Public onboarding requires Meta App Review (Advanced Access), Business Verification, Privacy Policy / Terms / Data Deletion URLs, and Live Mode. Test-role accounts work during development.",
+      "Meta auto-reply on Instagram is currently deferred/unavailable for public users pending Meta Business Verification, App Review, and publication (development preview only; students are not claimed categorically ineligible). Telegram Connected Auto-Reply Bot is the active automated channel.",
   },
   {
     platform: "whatsapp",
     mode: "cloud_api",
     display_name: "WhatsApp Business",
     recommended: true,
+    availability: "deferred_preview",
     account_requirement:
       "WhatsApp Business number linked to a Meta Business Portfolio with Admin access. Personal WhatsApp accounts are NOT supported.",
     setup_steps: [
@@ -111,7 +116,7 @@ export const ONBOARDING_SPECS: PlatformOnboardingSpec[] = [
       "4,096-character limit per outbound text message.",
     ],
     note_for_launch:
-      "Public onboarding requires Meta App Review (Advanced Access), Business Verification, Privacy Policy / Terms / Data Deletion URLs, and Live Mode. Test-role accounts work during development.",
+      "Meta auto-reply on WhatsApp Business is currently deferred/unavailable for public users pending Meta Business Verification, App Review, and publication (development preview only; students are not claimed categorically ineligible). Telegram Connected Auto-Reply Bot is the active automated channel.",
   },
 ];
 

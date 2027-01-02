@@ -860,6 +860,26 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export async function createTelegramBotLinkApi(): Promise<import("./types").TelegramBotLinkResponse> {
+  return apiFetch<import("./types").TelegramBotLinkResponse>(
+    "/api/v1/integrations/telegram/bot-link",
+    { method: "POST" },
+  );
+}
+
+export async function getTelegramBotStatusApi(): Promise<import("./types").TelegramBotStatusResponse> {
+  return apiFetch<import("./types").TelegramBotStatusResponse>(
+    "/api/v1/integrations/telegram/bot-status",
+  );
+}
+
+export async function unlinkTelegramBotApi(): Promise<import("./types").TelegramBotUnlinkResponse> {
+  return apiFetch<import("./types").TelegramBotUnlinkResponse>(
+    "/api/v1/integrations/telegram/bot-link",
+    { method: "DELETE" },
+  );
+}
+
 export const ACTIVE_PLATFORMS: Platform[] = [
   "telegram",
   "instagram",
