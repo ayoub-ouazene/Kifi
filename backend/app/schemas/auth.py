@@ -55,3 +55,13 @@ class LogoutResponse(BaseModel):
     """Response returned after revoking the current access token."""
 
     status: str = "logged_out"
+
+
+class OAuthExchangeRequest(BaseModel):
+    """Request payload for ``POST /auth/oauth/exchange``."""
+
+    code: str = Field(
+        min_length=1,
+        max_length=2048,
+        description="Short-lived signed OAuth handoff token from URL fragment.",
+    )

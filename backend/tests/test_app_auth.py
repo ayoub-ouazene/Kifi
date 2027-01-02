@@ -211,3 +211,85 @@ async def test_app_lifespan_wires_rag_bridge_safely(monkeypatch):
     async with app.router.lifespan_context(app):
         assert app.state.rag_bridge is not None
         assert app.state.rag_bridge.is_connected is False
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_google_oauth_cross_site_sets_samesite_none_and_exchange_code(
+    api_ctx, monkeypatch
+):
+    """Cross-site HTTPS OAuth sets SameSite=none cookie and exchanges fragment code."""
+    client = api_ctx["client"]
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    monkeypatch.setenv("FRONTEND_URL", "https://kifi-dz.vercel.app")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://kifi-backend.vercel.app")
+    monkeypatch.setenv(
+        "ALLOWED_REDIRECT_URLS",
+        "https://kifi-dz.vercel.app,https://kifi-backend.vercel.app",
+    )
+
+    login_resp = await client.get("/auth/google/login", follow_redirects=False)
+    assert login_resp.status_code == 302
+    state_cookie = login_resp.cookies.get("oauth_state")
+    assert state_cookie
+
+    respx.post("https://oauth2.googleapis.com/token").mock(
+        return_value=httpx.Response(200, json={"access_token": "google-secret-tok"})
+    )
+    respx.get("https://openidconnect.googleapis.com/v1/userinfo").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "sub": "google-sub-cross-site",
+                "email": "crosssite@example.com",
+                "name": "Cross Site User",
+            },
+        )
+    )
+
+    cb_resp = await client.get(
+        "/auth/google/callback",
+        params={"code": "auth-code", "state": state_cookie},
+        cookies={"oauth_state": state_cookie},
+        follow_redirects=False,
+    )
+    assert cb_resp.status_code == 302
+    dest = cb_resp.headers["location"]
+    parsed_dest = urlparse(dest)
+    assert f"{parsed_dest.scheme}://{parsed_dest.netloc}{parsed_dest.path}" == (
+        "https://kifi-dz.vercel.app/auth/complete"
+    )
+    fragment_params = parse_qs(parsed_dest.fragment)
+    handoff_code = fragment_params["code"][0]
+
+    # Verify Set-Cookie header includes SameSite=none and Secure for cross-site fetch.
+    set_cookie_headers = cb_resp.headers.get_list("set-cookie")
+    access_cookie_header = next(
+        h for h in set_cookie_headers if h.startswith("access_token=")
+    )
+    assert "SameSite=none" in access_cookie_header or "samesite=none" in access_cookie_header.lower()
+    assert "; Secure" in access_cookie_header or "; secure" in access_cookie_header.lower()
+
+    # Handoff code MUST NOT authenticate /me directly.
+    direct_me = await client.get(
+        "/me", headers={"Authorization": f"Bearer {handoff_code}"}
+    )
+    assert direct_me.status_code == 401
+
+    # Exchanging the handoff code yields a real access token and works on /me.
+    ex = await client.post("/auth/oauth/exchange", json={"code": handoff_code})
+    assert ex.status_code == 200
+    body = ex.json()
+    assert body["token_type"] == "bearer"
+    assert body["user"]["email"] == "crosssite@example.com"
+
+    me = await client.get(
+        "/me", headers={"Authorization": f"Bearer {body['access_token']}"}
+    )
+    assert me.status_code == 200
+    assert me.json()["email"] == "crosssite@example.com"
+
+    # Replaying the exact same handoff code must fail.
+    replay = await client.post("/auth/oauth/exchange", json={"code": handoff_code})
+    assert replay.status_code == 401
+
