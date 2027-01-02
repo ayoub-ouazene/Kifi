@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  Clock,
   Info,
   PauseCircle,
   PlayCircle,
@@ -20,22 +21,31 @@ import {
   isSavedContactPaused,
   resolveEffectiveStatus,
 } from "@/lib/api/client";
-import type { Platform } from "@/lib/api/types";
+import type { ContactRecord, Platform } from "@/lib/api/types";
 import { useWorkspace } from "@/lib/store";
 import { cn, formatRelativeTime, platformLabel } from "@/lib/utils";
+
+function contactCompositeId(c: ContactRecord): string {
+  return `${c.workspace_id}:${c.platform}:${c.contact_id}`;
+}
 
 export default function ControlsPage() {
   const {
     data,
+    activePersonaId,
     setGlobalPaused,
     setPlatformPaused,
     toggleContactPaused,
+    setContactControlState,
+    assignContactPersona,
+    bulkSetContactsStatus,
   } = useWorkspace();
   const { notify } = useToast();
 
   const [search, setSearch] = useState("");
   const [platformFilter, setPlatformFilter] = useState<Platform | "all">("all");
   const [pausedOnly, setPausedOnly] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
 
   const filteredContacts = data.overview.contacts.filter((contact) => {
     const matchesPlatform =
@@ -58,6 +68,41 @@ export default function ControlsPage() {
   const effectivePausedCount = data.overview.contacts.filter(
     (c) => !resolveEffectiveStatus(data.overview, c).allowed,
   ).length;
+
+  function snoozeContact(contact: ContactRecord, hours: number) {
+    const until = new Date(Date.now() + hours * 3_600_000).toISOString();
+    setContactControlState(
+      {
+        workspace_id: contact.workspace_id,
+        platform: contact.platform,
+        contact_id: contact.contact_id,
+      },
+      "paused_until",
+      until,
+    );
+    notify({
+      title: `${contact.display_name} snoozed for ${hours}h`,
+      description: `Read-only mode active on ${platformLabel(contact.platform)} until ${new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`,
+      variant: "info",
+    });
+  }
+
+  function applyBulk(status: "active" | "paused_manual") {
+    const targets = filteredContacts
+      .filter((c) => selectedKeys.includes(contactCompositeId(c)))
+      .map((c) => ({
+        workspace_id: c.workspace_id,
+        platform: c.platform,
+        contact_id: c.contact_id,
+      }));
+    if (targets.length === 0) return;
+    bulkSetContactsStatus(targets, status);
+    setSelectedKeys([]);
+    notify({
+      title: `${targets.length} contact(s) ${status === "paused_manual" ? "paused" : "set to Auto-Reply"}`,
+      variant: status === "paused_manual" ? "warning" : "success",
+    });
+  }
 
   return (
     <div className="space-y-6">
@@ -210,7 +255,7 @@ export default function ControlsPage() {
           <div className="flex items-center gap-2">
             <Badge tone="neutral" className="font-mono text-[10px]">LEVEL 3</Badge>
             <h2 className="font-display text-[18px] font-semibold text-ink">
-              Contact-on-Platform Overrides
+              Contact Whitelisting &amp; Overrides
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -252,38 +297,71 @@ export default function ControlsPage() {
           </div>
         </div>
 
+        {selectedKeys.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2/70 px-5 py-2.5 text-[12.5px]">
+            <span className="font-medium text-ink">
+              {selectedKeys.length} contact(s) selected
+            </span>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="secondary" disabled={!USE_MOCKS} onClick={() => applyBulk("active")}>
+                Auto-Reply selected
+              </Button>
+              <Button size="sm" variant="outline" disabled={!USE_MOCKS} onClick={() => applyBulk("paused_manual")}>
+                Read-Only / Pause selected
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setSelectedKeys([])}>
+                Clear
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] text-left text-[13px]">
+          <table className="w-full min-w-[920px] text-left text-[13px]">
             <thead className="border-b border-line bg-paper font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-subtle">
               <tr>
-                <th className="px-5 py-3">Contact</th>
+                <th className="px-4 py-3 w-10">Sel</th>
+                <th className="px-4 py-3">Contact</th>
                 <th className="px-4 py-3">Platform</th>
-                <th className="px-4 py-3">Account ID</th>
-                <th className="px-4 py-3">Contact Preference</th>
+                <th className="px-4 py-3">Assigned Persona</th>
+                <th className="px-4 py-3">Mode</th>
                 <th className="px-4 py-3">Active Status</th>
-                <th className="px-5 py-3 text-right">Contact Toggle</th>
+                <th className="px-5 py-3 text-right">Auto-Reply / Snooze</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {filteredContacts.map((contact) => {
+                const rowId = contactCompositeId(contact);
+                const checked = selectedKeys.includes(rowId);
                 const effective = resolveEffectiveStatus(data.overview, contact);
                 const savedPaused = isSavedContactPaused(contact);
 
                 return (
-                  <tr
-                    key={`${contact.workspace_id}:${contact.platform}:${contact.contact_id}`}
-                    className="transition-colors hover:bg-paper/70"
-                  >
-                    <td className="px-5 py-3.5">
+                  <tr key={rowId} className="transition-colors hover:bg-paper/70">
+                    <td className="px-4 py-3.5">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!USE_MOCKS}
+                        onChange={() =>
+                          setSelectedKeys((prev) =>
+                            checked ? prev.filter((id) => id !== rowId) : [...prev, rowId],
+                          )
+                        }
+                        aria-label={`Select ${contact.display_name}`}
+                        className="h-4 w-4 accent-[#c4502a] cursor-pointer"
+                      />
+                    </td>
+                    <td className="px-4 py-3.5">
                       <p dir="auto" className="font-semibold text-ink">{contact.display_name}</p>
                       <p
                         dir="auto"
-                        className="mt-0.5 max-w-[210px] truncate text-[12px] text-ink-muted"
+                        className="mt-0.5 max-w-[200px] truncate text-[12px] text-ink-muted"
                       >
                         {contact.last_message_preview}
                       </p>
                       <p className="font-mono text-[10.5px] text-ink-subtle">
-                        {formatRelativeTime(contact.last_message_at)}
+                        {contact.handle ?? contact.wa_id ?? contact.contact_id} · {formatRelativeTime(contact.last_message_at)}
                       </p>
                     </td>
                     <td className="px-4 py-3.5">
@@ -297,26 +375,50 @@ export default function ControlsPage() {
                         {platformLabel(contact.platform)}
                       </span>
                     </td>
-                    <td className="px-4 py-3.5 font-mono text-[11.5px]">
-                      <p className="text-ink truncate max-w-[190px]" title={contact.contact_id}>
-                        {contact.contact_id}
-                      </p>
-                      {contact.platform === "whatsapp" && (
-                        <p className="text-ink-subtle text-[10.5px]">
-                          {contact.wa_id ? `Phone ID: ${contact.wa_id}` : "Business-scoped username (no phone)"}
-                        </p>
-                      )}
-                      {contact.handle && contact.platform !== "whatsapp" && (
-                        <p className="text-ink-subtle text-[10.5px]">{contact.handle}</p>
-                      )}
+                    <td className="px-4 py-3.5">
+                      <select
+                        value={contact.assigned_persona_id ?? activePersonaId}
+                        disabled={!USE_MOCKS || data.personas.length === 0}
+                        onChange={(e) => {
+                          assignContactPersona(
+                            {
+                              workspace_id: contact.workspace_id,
+                              platform: contact.platform,
+                              contact_id: contact.contact_id,
+                            },
+                            e.target.value || null,
+                          );
+                          notify({
+                            title: "Persona assignment updated",
+                            description: `${contact.display_name} mapped to selected persona.`,
+                            variant: "success",
+                          });
+                        }}
+                        aria-label={`Assign persona for ${contact.display_name}`}
+                        className="h-8 max-w-[175px] rounded-lg border border-line-strong bg-paper px-2 text-[12px]"
+                      >
+                        {data.personas.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td className="px-4 py-3.5">
                       {contact.status === "paused_manual" ? (
-                        <Badge tone="brass">Saved: Paused</Badge>
+                        <Badge tone="brass">Read-Only (Manual)</Badge>
                       ) : contact.status === "paused_until" ? (
-                        <Badge tone="brass">Saved: Snoozed</Badge>
+                        <Badge tone="brass">
+                          Snoozed until{" "}
+                          {contact.paused_until
+                            ? new Date(contact.paused_until).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : "—"}
+                        </Badge>
                       ) : (
-                        <Badge tone="neutral">Saved: Active</Badge>
+                        <Badge tone="neutral">Auto-Reply Active</Badge>
                       )}
                     </td>
                     <td className="px-4 py-3.5">
@@ -334,9 +436,20 @@ export default function ControlsPage() {
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <div className="inline-flex items-center gap-2">
-                        <span className="text-[11.5px] text-ink-subtle">
-                          {savedPaused ? "Paused" : "Active"}
-                        </span>
+                        <div className="inline-flex items-center gap-1 rounded-lg border border-line bg-paper px-1.5 py-0.5 text-[11px] text-ink-muted">
+                          <Clock className="h-3 w-3" />
+                          {[1, 4, 24].map((h) => (
+                            <button
+                              key={h}
+                              type="button"
+                              disabled={!USE_MOCKS}
+                              onClick={() => snoozeContact(contact, h)}
+                              className="rounded px-1 py-0.5 font-mono hover:bg-surface-2 hover:text-ink disabled:opacity-40 cursor-pointer"
+                            >
+                              {h}h
+                            </button>
+                          ))}
+                        </div>
                         <Switch
                           checked={!savedPaused}
                           disabled={!USE_MOCKS}
@@ -349,7 +462,7 @@ export default function ControlsPage() {
                             notify({
                               title: `${contact.display_name} (${platformLabel(contact.platform)}) updated`,
                               description: !savedPaused
-                                ? "Auto-reply paused for this contact."
+                                ? "Switched to Read-Only for this contact."
                                 : "Auto-reply resumed (higher platform/global pauses still apply).",
                               variant: "info",
                             });
@@ -363,7 +476,7 @@ export default function ControlsPage() {
               })}
               {filteredContacts.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-5 py-10 text-center text-ink-muted">
+                  <td colSpan={7} className="px-5 py-10 text-center text-ink-muted">
                     {data.overview.contacts.length === 0
                       ? USE_MOCKS
                         ? "No contacts loaded."

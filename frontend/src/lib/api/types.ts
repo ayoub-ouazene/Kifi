@@ -128,6 +128,7 @@ export interface ContactRecord {
   handle: string | null;
   status: ContactStatus;
   paused_until: string | null;
+  assigned_persona_id?: string | null;
   last_message_preview: string;
   last_message_at: string;
 }

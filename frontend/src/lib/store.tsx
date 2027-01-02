@@ -35,6 +35,7 @@ import type {
   BehavioralRule,
   BehavioralRuleType,
   ContactKey,
+  ContactStatus,
   DarijaScript,
   EscalationActionType,
   Persona,
@@ -57,6 +58,16 @@ interface WorkspaceContextValue {
   setGlobalPaused: (paused: boolean) => void;
   setPlatformPaused: (platform: Platform, paused: boolean) => void;
   toggleContactPaused: (key: ContactKey) => void;
+  setContactControlState: (
+    key: ContactKey,
+    status: ContactStatus,
+    pausedUntil?: string | null,
+  ) => void;
+  assignContactPersona: (key: ContactKey, personaId: string | null) => void;
+  bulkSetContactsStatus: (
+    keys: ContactKey[],
+    status: "active" | "paused_manual",
+  ) => void;
   resolveEscalation: (
     id: string,
     action: EscalationActionType,
@@ -341,6 +352,69 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       },
     }));
   }, []);
+
+  const setContactControlState = useCallback(
+    (key: ContactKey, status: ContactStatus, pausedUntil?: string | null) => {
+      setData((prev) => ({
+        ...prev,
+        overview: {
+          ...prev.overview,
+          contacts: prev.overview.contacts.map((c) =>
+            c.workspace_id === key.workspace_id &&
+            c.platform === key.platform &&
+            c.contact_id === key.contact_id
+              ? {
+                  ...c,
+                  status,
+                  paused_until:
+                    status === "paused_until" ? pausedUntil ?? null : null,
+                }
+              : c,
+          ),
+        },
+      }));
+    },
+    [],
+  );
+
+  const assignContactPersona = useCallback(
+    (key: ContactKey, personaId: string | null) => {
+      setData((prev) => ({
+        ...prev,
+        overview: {
+          ...prev.overview,
+          contacts: prev.overview.contacts.map((c) =>
+            c.workspace_id === key.workspace_id &&
+            c.platform === key.platform &&
+            c.contact_id === key.contact_id
+              ? { ...c, assigned_persona_id: personaId }
+              : c,
+          ),
+        },
+      }));
+    },
+    [],
+  );
+
+  const bulkSetContactsStatus = useCallback(
+    (keys: ContactKey[], status: "active" | "paused_manual") => {
+      const lookup = new Set(
+        keys.map((k) => `${k.workspace_id}:${k.platform}:${k.contact_id}`),
+      );
+      setData((prev) => ({
+        ...prev,
+        overview: {
+          ...prev.overview,
+          contacts: prev.overview.contacts.map((c) =>
+            lookup.has(`${c.workspace_id}:${c.platform}:${c.contact_id}`)
+              ? { ...c, status, paused_until: null }
+              : c,
+          ),
+        },
+      }));
+    },
+    [],
+  );
 
   const resolveEscalation = useCallback(
     (id: string, action: EscalationActionType, customReplyText?: string) => {
@@ -990,6 +1064,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setGlobalPaused,
       setPlatformPaused,
       toggleContactPaused,
+      setContactControlState,
+      assignContactPersona,
+      bulkSetContactsStatus,
       resolveEscalation,
       decideEscalationAutoReply,
       createPersona,
@@ -1021,6 +1098,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setGlobalPaused,
       setPlatformPaused,
       toggleContactPaused,
+      setContactControlState,
+      assignContactPersona,
+      bulkSetContactsStatus,
       resolveEscalation,
       decideEscalationAutoReply,
       createPersona,
