@@ -23,6 +23,7 @@ import {
   listConversationsApi,
   listPersonasApi,
   logoutApi,
+  telegramIngestDialogsApi,
   unlinkTelegramBotApi,
   updatePersonaApi,
   updateRuleApi,
@@ -42,6 +43,8 @@ import type {
   Platform,
   TelegramBotLinkResponse,
   TelegramBotStatusResponse,
+  TelegramDialogItem,
+  TelegramIngestResult,
   WorkspaceSnapshot,
 } from "./api/types";
 
@@ -87,6 +90,10 @@ interface WorkspaceContextValue {
   toggleBehavioralRule: (personaId: string, ruleId: string) => Promise<void>;
   deleteBehavioralRule: (personaId: string, ruleId: string) => Promise<void>;
   toggleConversationSelected: (conversationId: string) => Promise<void>;
+  setBulkConversationsSelected: (
+    conversationIds: string[],
+    isSelected: boolean,
+  ) => Promise<void>;
   uploadZipFile: (
     personaId: string,
     ownerName: string,
@@ -97,6 +104,11 @@ interface WorkspaceContextValue {
     messages_saved: number;
     warnings: string[];
   }>;
+  ingestTelegramDialogs: (
+    personaId: string,
+    dialogs: TelegramDialogItem[],
+    limit?: number,
+  ) => Promise<TelegramIngestResult>;
   indexSelectedConversations: () => Promise<{
     conversations: number;
     messages: number;
@@ -662,6 +674,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [activePersonaId, data.conversations],
   );
 
+  const setBulkConversationsSelected = useCallback(
+    async (conversationIds: string[], isSelected: boolean) => {
+      if (conversationIds.length === 0) return;
+      if (!USE_MOCKS && activePersonaId) {
+        await updateSelectionApi(activePersonaId, conversationIds, isSelected);
+      }
+      const idSet = new Set(conversationIds);
+      setData((prev) => ({
+        ...prev,
+        conversations: prev.conversations.map((c) =>
+          idSet.has(c.conversation_id) ? { ...c, is_selected: isSelected } : c,
+        ),
+      }));
+    },
+    [activePersonaId],
+  );
+
   const uploadZipFile = useCallback(
     async (
       personaId: string,
@@ -712,6 +741,44 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
                 `Skipped '${label}' (${count} messages): minimum 100 messages required for style training.`,
               ]
             : [],
+      };
+    },
+    [],
+  );
+
+  const ingestTelegramDialogs = useCallback(
+    async (
+      personaId: string,
+      dialogs: TelegramDialogItem[],
+      limit = 500,
+    ): Promise<TelegramIngestResult> => {
+      if (!USE_MOCKS) {
+        const res = await telegramIngestDialogsApi(personaId, dialogs, limit);
+        const refreshed = await listConversationsApi(personaId);
+        setData((prev) => ({ ...prev, conversations: refreshed }));
+        return res;
+      }
+
+      const nowIso = new Date().toISOString();
+      const added = dialogs.map((d) => ({
+        platform: "telegram" as const,
+        conversation_id: `tg_mtproto_${d.chat_id}`,
+        participant_name: d.name,
+        message_count: Math.min(limit, 240),
+        is_selected: true,
+        first_message_at: nowIso,
+        last_message_at: nowIso,
+        preview_text:
+          "Imported via Telegram MTProto — cleaned & ready for training.",
+      }));
+      setData((prev) => ({
+        ...prev,
+        conversations: [...added, ...prev.conversations],
+      }));
+      return {
+        conversations_saved: added.length,
+        messages_saved: added.reduce((sum, a) => sum + a.message_count, 0),
+        warnings: [],
       };
     },
     [],
@@ -999,7 +1066,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       toggleBehavioralRule,
       deleteBehavioralRule,
       toggleConversationSelected,
+      setBulkConversationsSelected,
       uploadZipFile,
+      ingestTelegramDialogs,
       indexSelectedConversations,
       createApiKey,
       revokeApiKey,
@@ -1030,7 +1099,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       toggleBehavioralRule,
       deleteBehavioralRule,
       toggleConversationSelected,
+      setBulkConversationsSelected,
       uploadZipFile,
+      ingestTelegramDialogs,
       indexSelectedConversations,
       createApiKey,
       revokeApiKey,
