@@ -1,6 +1,17 @@
 # Kifi
 
-Kifi contains a standalone, framework-agnostic Python OAuth 2.0 authentication package for Google and Meta (Facebook).
+Kifi is an AI platform that learns users' Algerian Darija / Arabizi / Arabic texting styles and automates replies with human-in-the-loop Telegram escalation across Telegram, Facebook Messenger, Instagram, and WhatsApp Business.
+
+## Live Deployments (Vercel)
+
+| Service | Production URL | Notes |
+|---|---|---|
+| **Frontend (`frontend/`)** | https://kifi-dz.vercel.app | Next.js 15 web app (`kifi-dz`) |
+| **Backend (`backend/`)** | https://kifi-backend.vercel.app | FastAPI API ([API Docs](https://kifi-backend.vercel.app/docs), [Health](https://kifi-backend.vercel.app/health)) |
+
+- **OAuth Redirect URIs:** `https://kifi-dz.vercel.app/auth/google/callback` and `https://kifi-dz.vercel.app/auth/meta/callback`
+- **Webhook Base URL (`PUBLIC_BASE_URL`):** `https://kifi-backend.vercel.app` (`/webhooks/meta/{messenger,instagram,whatsapp}`, `/webhooks/telegram/{escalation,business}` — requires backend router wiring and hosted `REDIS_URL`)
+- **Knowledge / RAG Pipeline (`knowledge_pipeline/`):** Hosted separately from Vercel (recommended: persistent container host such as Railway/Render/Fly.io + Qdrant Cloud) due to stateful WebSocket inference (`/ws/inference`) and embedding model (`81melody/algerianDeBERTa` + PyTorch) runtime requirements.
 
 ## Backend authentication package
 
