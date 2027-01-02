@@ -1,5 +1,6 @@
 """Platform-scoped auto-reply control schemas, resolver, and store protocol."""
 
+import hashlib
 from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Literal, Protocol
@@ -476,32 +477,38 @@ def _to_base36(value: int) -> str:
     return "".join(reversed(out))
 
 
+def _stable_ref(prefix: str, *parts: str, length: int = 10) -> str:
+    """Derive a compact deterministic base-36 ref across processes/restarts."""
+    digest = hashlib.sha256("\x1f".join(parts).encode("utf-8")).digest()
+    token = _to_base36(int.from_bytes(digest[:8], "big")).rjust(length, "0")
+    return f"{prefix}{token[:length]}"
+
+
 class ControlCallbackRefs:
     """Bounded short-ID reference registry keeping ``callback_data`` <= 64 bytes.
 
-    Maps opaque short base-36 refs (e.g., ``p1``, ``c2a``) to workspace-scoped
-    platform names and composite :class:`ContactKey` tuples with LRU eviction.
+    Uses deterministic base-36 digests so two separate instances (or a
+    restarted serverless replica) produce identical short button tokens,
+    plus LRU lookup caches re-hydratable via :meth:`warm_from_overview`.
     """
 
     def __init__(self, max_entries: int = 5_000) -> None:
         """Initialize bounded LRU maps for platform and contact references."""
         self._max_entries = max(16, max_entries)
-        self._plat_seq = 0
-        self._contact_seq = 0
         self._plat_to_ref: dict[tuple[str, str], str] = {}
         self._ref_to_plat: OrderedDict[str, tuple[str, str]] = OrderedDict()
         self._contact_to_ref: dict[tuple[str, str, str], str] = {}
         self._ref_to_contact: OrderedDict[str, tuple[str, str, str]] = OrderedDict()
 
     def get_platform_ref(self, workspace_id: str, platform: str) -> str:
-        """Return a stable short ref for ``(workspace_id, platform)``."""
-        key = (workspace_id, normalize_platform(platform))
+        """Return a stable deterministic short ref for ``(workspace_id, platform)``."""
+        norm = normalize_platform(platform)
+        key = (workspace_id, norm)
         existing = self._plat_to_ref.get(key)
         if existing is not None:
             self._ref_to_plat.move_to_end(existing)
             return existing
-        self._plat_seq += 1
-        ref = f"p{_to_base36(self._plat_seq)}"
+        ref = _stable_ref("p", workspace_id, norm, length=10)
         self._plat_to_ref[key] = ref
         self._ref_to_plat[ref] = key
         if len(self._ref_to_plat) > self._max_entries:
@@ -517,14 +524,13 @@ class ControlCallbackRefs:
         return entry
 
     def get_contact_ref(self, key: ContactKey) -> str:
-        """Return a stable short ref for ``(workspace_id, platform, contact_id)``."""
+        """Return a stable deterministic short ref for ``(ws, platform, contact_id)``."""
         tuple_key = key.as_tuple()
         existing = self._contact_to_ref.get(tuple_key)
         if existing is not None:
             self._ref_to_contact.move_to_end(existing)
             return existing
-        self._contact_seq += 1
-        ref = f"c{_to_base36(self._contact_seq)}"
+        ref = _stable_ref("c", *tuple_key, length=12)
         self._contact_to_ref[tuple_key] = ref
         self._ref_to_contact[ref] = tuple_key
         if len(self._ref_to_contact) > self._max_entries:
@@ -540,3 +546,11 @@ class ControlCallbackRefs:
         self._ref_to_contact.move_to_end(ref)
         ws_id, platform, contact_id = entry
         return ContactKey(workspace_id=ws_id, platform=platform, contact_id=contact_id)
+
+    def warm_from_overview(self, overview: AutoReplyOverview) -> None:
+        """Re-hydrate platform and contact refs from *overview* after a restart."""
+        for platform in overview.platform_paused:
+            self.get_platform_ref(overview.workspace_id, platform)
+        for contact in overview.contacts:
+            self.get_platform_ref(overview.workspace_id, contact.platform)
+            self.get_contact_ref(contact.key)

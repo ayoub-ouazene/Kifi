@@ -1331,6 +1331,28 @@ class TelegramEscalationBot:
         except TelegramDeliveryError as exc:
             logger.warning("Could not update control menu message: %s", exc)
 
+    async def _resolve_platform_ref_with_recovery(
+        self, workspace_id: str, ref: str
+    ) -> tuple[str, str] | None:
+        """Resolve platform ref or re-hydrate refs for *workspace_id* on cache miss."""
+        resolved = self._callback_refs.resolve_platform_ref(ref)
+        if resolved is None and self._control_store is not None:
+            overview = await self._control_store.get_overview(workspace_id)
+            self._callback_refs.warm_from_overview(overview)
+            resolved = self._callback_refs.resolve_platform_ref(ref)
+        return resolved
+
+    async def _resolve_contact_ref_with_recovery(
+        self, workspace_id: str, ref: str
+    ) -> ContactKey | None:
+        """Resolve contact ref or re-hydrate refs for *workspace_id* on cache miss."""
+        resolved = self._callback_refs.resolve_contact_ref(ref)
+        if resolved is None and self._control_store is not None:
+            overview = await self._control_store.get_overview(workspace_id)
+            self._callback_refs.warm_from_overview(overview)
+            resolved = self._callback_refs.resolve_contact_ref(ref)
+        return resolved
+
     async def _handle_control_callback(self, callback: CallbackQuery) -> None:
         """Handle all ``ctrl:`` inline-menu actions with strict workspace isolation."""
         workspace_id = await self._require_workspace_for_callback(callback)
@@ -1376,7 +1398,9 @@ class TelegramEscalationBot:
             return
 
         if action == "pl" and len(parts) == 3:
-            resolved = self._callback_refs.resolve_platform_ref(parts[2])
+            resolved = await self._resolve_platform_ref_with_recovery(
+                workspace_id, parts[2]
+            )
             if resolved is None:
                 await self._safe_answer_callback(
                     callback,
@@ -1402,7 +1426,9 @@ class TelegramEscalationBot:
             return
 
         if action == "pt" and len(parts) == 4 and parts[3] in {"0", "1"}:
-            resolved = self._callback_refs.resolve_platform_ref(parts[2])
+            resolved = await self._resolve_platform_ref_with_recovery(
+                workspace_id, parts[2]
+            )
             if resolved is None:
                 await self._safe_answer_callback(
                     callback,
@@ -1446,7 +1472,9 @@ class TelegramEscalationBot:
             return
 
         if action == "cl" and len(parts) == 4:
-            resolved = self._callback_refs.resolve_platform_ref(parts[2])
+            resolved = await self._resolve_platform_ref_with_recovery(
+                workspace_id, parts[2]
+            )
             if resolved is None:
                 await self._safe_answer_callback(
                     callback,
@@ -1476,7 +1504,9 @@ class TelegramEscalationBot:
             return
 
         if action == "ct" and len(parts) == 4:
-            contact_key = self._callback_refs.resolve_contact_ref(parts[2])
+            contact_key = await self._resolve_contact_ref_with_recovery(
+                workspace_id, parts[2]
+            )
             if contact_key is None:
                 await self._safe_answer_callback(
                     callback,
@@ -1556,7 +1586,9 @@ class TelegramEscalationBot:
             return
 
         if action == "pr" and len(parts) == 3:
-            contact_key = self._callback_refs.resolve_contact_ref(parts[2])
+            contact_key = await self._resolve_contact_ref_with_recovery(
+                workspace_id, parts[2]
+            )
             if contact_key is None:
                 await self._safe_answer_callback(
                     callback,
