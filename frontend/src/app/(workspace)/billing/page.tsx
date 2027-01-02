@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Check, CreditCard, Plus, Wallet } from "lucide-react";
+import { Check, CreditCard, Download, FileText, Plus, Search, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/components/providers";
 import { USE_MOCKS } from "@/lib/api/client";
 import { BILLING_PLANS } from "@/lib/api/mock-data";
+import type { LedgerEntry } from "@/lib/api/types";
 import { useWorkspace } from "@/lib/store";
 import { cn, formatDzd, formatRelativeTime } from "@/lib/utils";
 
@@ -18,7 +19,56 @@ export default function BillingPage() {
   const { notify } = useToast();
   const [topupOpen, setTopupOpen] = useState(false);
   const [amount, setAmount] = useState(2500);
+  const [ledgerKind, setLedgerKind] = useState<"all" | LedgerEntry["kind"]>("all");
+  const [ledgerSearch, setLedgerSearch] = useState("");
+  const [activeReceipt, setActiveReceipt] = useState<LedgerEntry | null>(null);
   const currentPlanId = data.user.is_premium ? "creator" : "starter";
+
+  const filteredLedger = data.ledger.filter((row) => {
+    const matchesKind = ledgerKind === "all" || row.kind === ledgerKind;
+    const q = ledgerSearch.trim().toLowerCase();
+    const matchesQ =
+      !q ||
+      row.label.toLowerCase().includes(q) ||
+      row.provider.toLowerCase().includes(q) ||
+      row.id.toLowerCase().includes(q);
+    return matchesKind && matchesQ;
+  });
+
+  function buildReceiptText(row: LedgerEntry): string {
+    return [
+      "KIFI — PREPAID DZD TRANSACTION RECEIPT",
+      "======================================",
+      `Receipt ID   : ${row.id}`,
+      `Date         : ${row.date}`,
+      `Account      : ${data.user.name || "Workspace Owner"} (${data.user.email ?? "local"})`,
+      `Description  : ${row.label}`,
+      `Provider     : ${row.provider}`,
+      `Kind         : ${row.kind}`,
+      `Status       : ${row.status.toUpperCase()}`,
+      `Amount       : ${row.amount_dzd >= 0 ? "+" : ""}${formatDzd(row.amount_dzd)}`,
+      "",
+      "Generated from Kifi Billing Portal (Chargily Pay V2).",
+    ].join("\n");
+  }
+
+  function downloadReceipt(row: LedgerEntry) {
+    const content = buildReceiptText(row);
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `kifi-receipt-${row.id}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    notify({
+      title: "Receipt downloaded",
+      description: `Saved kifi-receipt-${row.id}.txt`,
+      variant: "success",
+    });
+  }
 
   return (
     <div className="space-y-6">
@@ -208,26 +258,53 @@ export default function BillingPage() {
 
       {/* Ledger */}
       <section className="rounded-2xl border border-line bg-surface overflow-hidden">
-        <div className="border-b border-line px-5 py-4">
+        <div className="flex flex-col gap-3 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="font-display text-[18px] font-semibold text-ink">
-            Transaction ledger
+            Transaction ledger &amp; receipts
           </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+              <input
+                value={ledgerSearch}
+                onChange={(e) => setLedgerSearch(e.target.value)}
+                dir="auto"
+                placeholder="Search receipt or ID..."
+                className="h-8 w-44 rounded-lg border border-line-strong bg-paper pl-8 pr-2.5 text-[12px] focus:border-accent"
+              />
+            </div>
+            <select
+              value={ledgerKind}
+              onChange={(e) => setLedgerKind(e.target.value as "all" | LedgerEntry["kind"])}
+              aria-label="Filter transactions by type"
+              className="h-8 rounded-lg border border-line-strong bg-paper px-2.5 text-[12px]"
+            >
+              <option value="all">All entries</option>
+              <option value="topup">Top-ups</option>
+              <option value="plan">Plan charges</option>
+              <option value="usage">Inference usage</option>
+            </select>
+          </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[600px] text-left text-[13px]">
+          <table className="w-full min-w-[680px] text-left text-[13px]">
             <thead className="border-b border-line bg-paper font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-subtle">
               <tr>
                 <th className="px-5 py-3">Description</th>
                 <th className="px-4 py-3">Provider</th>
                 <th className="px-4 py-3">Date</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-5 py-3 text-right">Amount</th>
+                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-5 py-3 text-right">Receipt</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {data.ledger.map((row) => (
+              {filteredLedger.map((row) => (
                 <tr key={row.id}>
-                  <td className="px-5 py-3.5 font-medium text-ink">{row.label}</td>
+                  <td className="px-5 py-3.5 font-medium text-ink">
+                    <p>{row.label}</p>
+                    <p className="font-mono text-[10.5px] text-ink-subtle">{row.id}</p>
+                  </td>
                   <td className="px-4 py-3.5 text-ink-muted">{row.provider}</td>
                   <td className="px-4 py-3.5 font-mono text-[11.5px] text-ink-subtle">
                     {formatRelativeTime(row.date)}
@@ -239,19 +316,39 @@ export default function BillingPage() {
                   </td>
                   <td
                     className={cn(
-                      "px-5 py-3.5 text-right font-mono font-semibold",
+                      "px-4 py-3.5 text-right font-mono font-semibold",
                       row.amount_dzd >= 0 ? "text-sage" : "text-ink",
                     )}
                   >
                     {row.amount_dzd >= 0 ? "+" : ""}
                     {formatDzd(row.amount_dzd)}
                   </td>
+                  <td className="px-5 py-3.5 text-right">
+                    <div className="inline-flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setActiveReceipt(row)}
+                        aria-label={`Preview receipt ${row.id}`}
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => downloadReceipt(row)}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Receipt
+                      </Button>
+                    </div>
+                  </td>
                 </tr>
               ))}
-              {data.ledger.length === 0 && (
+              {filteredLedger.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-5 py-10 text-center text-ink-muted">
-                    No billing transactions yet.
+                  <td colSpan={6} className="px-5 py-10 text-center text-ink-muted">
+                    No billing transactions match this filter.
                   </td>
                 </tr>
               )}
@@ -259,6 +356,36 @@ export default function BillingPage() {
           </table>
         </div>
       </section>
+
+      {/* Receipt preview dialog */}
+      <Dialog
+        open={activeReceipt !== null}
+        onOpenChange={(open) => {
+          if (!open) setActiveReceipt(null);
+        }}
+      >
+        {activeReceipt && (
+          <DialogContent
+            title="Transaction Receipt"
+            description={`${activeReceipt.provider} · ${activeReceipt.id}`}
+          >
+            <div className="space-y-4">
+              <pre className="overflow-x-auto rounded-xl border border-line bg-paper p-4 font-mono text-[12px] leading-relaxed text-ink">
+                {buildReceiptText(activeReceipt)}
+              </pre>
+              <div className="flex justify-end gap-2">
+                <Button variant="secondary" onClick={() => setActiveReceipt(null)}>
+                  Close
+                </Button>
+                <Button onClick={() => downloadReceipt(activeReceipt)}>
+                  <Download className="h-4 w-4" />
+                  Download .txt receipt
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }

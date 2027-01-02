@@ -51,22 +51,24 @@ frontend/src/
 │   └── (workspace)/
 │       ├── layout.tsx                 # WorkspaceProvider + responsive AppShell
 │       ├── dashboard/page.tsx         # Global kill-switch, channel health, escalations, persona readiness
-│       ├── personas/page.tsx          # Persona CRUD (no manual status), privacy guard, behavioral_rules, verification report
-│       ├── ingestion/page.tsx         # Drag-and-drop ZIP upload, 100-msg warning, warehouse selector
+│       ├── personas/page.tsx          # Persona CRUD, privacy guard, behavioral_rules reorder/edit, quick chat drawer
+│       ├── ingestion/page.tsx         # ZIP upload, MTProto direct Telegram import, 100-msg filter, bulk warehouse selector
 │       ├── playground/page.tsx        # StreamEvent simulator (token, message_part, escalate, done)
-│       ├── channels/page.tsx          # ONBOARDING_SPECS modal, IG byte cap, WA 1,000 free msg meter, MTProto warning
-│       ├── controls/page.tsx          # 3-level precedence (Global → Platform → Contact), BSUID/wa_id
+│       ├── channels/page.tsx          # Telegram Bot linking (/start + status), Meta review status notices, specs
+│       ├── controls/page.tsx          # 3-level precedence (Global → Platform → Contact), snooze, persona assign, bulk toggles
 │       ├── escalations/page.tsx       # One-time Approve / Edit / Take Over + post-action prompt
-│       ├── digests/page.tsx           # Sprint 7 group chat digests (mode="summarize")
-│       ├── api-keys/page.tsx          # One-time secret creation, revoke, REST snippets
-│       └── billing/page.tsx           # DZD wallet (g_balance), Chargily Pay V2 plans, ledger
+│       ├── digests/page.tsx           # Sprint 7 group chat digests (/summarize trigger, daily toggle, cited bullets)
+│       ├── api-keys/page.tsx          # One-time secret creation, revoke, REST snippets, Swagger/ReDoc portal links
+│       └── billing/page.tsx           # DZD wallet (g_balance), Chargily Pay V2 plans, ledger search & receipt download
 ├── components/
 │   ├── brand-mark.tsx                 # KifiLogo + active platform marks
 │   ├── legal-shell.tsx                # Shared public legal page chrome
 │   ├── providers.tsx                  # MotionConfig (reducedMotion="user") + toast context
 │   ├── landing/                       # Scroll-aware nav, magnetic button, burst simulator, channel tabs, FAQ
 │   ├── ui/                            # Button, Badge, Switch, Dialog (Radix)
-│   └── workspace/app-shell.tsx        # Sidebar, persona switcher, Emergency Pause, mobile drawer
+│   └── workspace/
+│       ├── app-shell.tsx              # Sidebar, persona switcher, Emergency Pause, mobile drawer
+│       └── quick-test-drawer.tsx      # Slide-over in-app reply streaming test drawer
 └── lib/
     ├── utils.ts                       # cn, formatDzd, formatRelativeTime, utf8ByteLength
     ├── store.tsx                      # Client state mutations across workspace routes
@@ -90,7 +92,8 @@ frontend/src/
 | Health | `GET /health` | Live |
 | Auth & OAuth | `POST /register`, `/login`, `/logout`, `GET /me`, `/auth/google/login` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live *(Meta user SSO removed in PR #50)* |
 | Personas & Rules | `POST/GET /personas`, `GET/PATCH/DELETE /personas/{id}`, `/personas/{id}/rules` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
-| Ingestion & Warehouse | `POST /api/v1/integrations/zip/upload` & `/zip/upload-url` (via `/api/blob/zip-upload` + `zip-handoff`, `202` + `GET /jobs/{id}`), `GET /conversations`, `PATCH /conversations/selection`, `POST /rag/index` (`202` + `GET /jobs/{id}`) | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
+| Ingestion, Warehouse & MTProto | `POST /api/v1/integrations/zip/upload` & `/zip/upload-url` (via `/api/blob/zip-upload` + `zip-handoff`, `202` + `GET /jobs/{id}`), `/telegram/{send-code,resend-code,cancel-code,verify-code,verify-2fa,dialogs,ingest}`, `GET /conversations`, `PATCH /conversations/selection`, `POST /rag/index` (`202` + `GET /jobs/{id}`) | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
+| Telegram Bots | `POST/DELETE /api/v1/integrations/telegram/bot-link`, `GET /api/v1/integrations/telegram/bot-status` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
 | Developer API | `POST /api/v1/agents/{persona_id}/generate-reply` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
 | Onboarding Specs | `GET /api/v1/integrations/onboarding-specs` | **To wire** (mirrored in `onboarding.ts`; note Meta IG Unified Login needs alignment/verification) |
 | Channels | `GET /channels`, connect/disconnect actions & Meta channel OAuth (e.g., Unified Login `config_id` flow if used, separate `redirect_uri`) | **To wire & verify** *(Workspace/Channels require auth; no Meta channel OAuth or Page/IG/WA authorization live yet. Meta Business Verification was observed incomplete and `Publish` disabled [reason not established], App Review/Advanced Access/provider verification may apply to outside-business use [unverified; students not claimed ineligible], and Meta production approvals are intentionally deferred for this student project — recorded as Meta limitations)* |

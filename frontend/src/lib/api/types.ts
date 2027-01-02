@@ -309,5 +309,7 @@ export interface WorkspaceSnapshot {
   conversations: WarehouseConversationSummary[];
   api_keys: ApiKeyItem[];
   digests: GroupDigestItem[];
+  daily_digest_enabled?: boolean;
+  daily_digest_time?: string;
   ledger: LedgerEntry[];
 }
