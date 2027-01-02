@@ -880,6 +880,106 @@ export async function unlinkTelegramBotApi(): Promise<import("./types").Telegram
   );
 }
 
+export async function telegramSendCodeApi(
+  phoneNumber: string,
+): Promise<import("./types").TelegramSendCodeResponse> {
+  return apiFetch<import("./types").TelegramSendCodeResponse>(
+    "/api/v1/integrations/telegram/send-code",
+    {
+      method: "POST",
+      body: JSON.stringify({ phone_number: phoneNumber }),
+    },
+  );
+}
+
+export async function telegramResendCodeApi(
+  challengeId: string,
+): Promise<import("./types").TelegramSendCodeResponse> {
+  return apiFetch<import("./types").TelegramSendCodeResponse>(
+    "/api/v1/integrations/telegram/resend-code",
+    {
+      method: "POST",
+      body: JSON.stringify({ challenge_id: challengeId }),
+    },
+  );
+}
+
+export async function telegramCancelCodeApi(
+  challengeId: string,
+): Promise<import("./types").TelegramCancelCodeResponse> {
+  return apiFetch<import("./types").TelegramCancelCodeResponse>(
+    "/api/v1/integrations/telegram/cancel-code",
+    {
+      method: "POST",
+      body: JSON.stringify({ challenge_id: challengeId }),
+    },
+  );
+}
+
+export async function telegramVerifyCodeApi(
+  challengeId: string,
+  code: string,
+): Promise<import("./types").TelegramVerifyResponse> {
+  return apiFetch<import("./types").TelegramVerifyResponse>(
+    "/api/v1/integrations/telegram/verify-code",
+    {
+      method: "POST",
+      body: JSON.stringify({ challenge_id: challengeId, code }),
+    },
+  );
+}
+
+export async function telegramVerify2FAApi(
+  challengeId: string,
+  password: string,
+): Promise<import("./types").TelegramVerifyResponse> {
+  return apiFetch<import("./types").TelegramVerifyResponse>(
+    "/api/v1/integrations/telegram/verify-2fa",
+    {
+      method: "POST",
+      body: JSON.stringify({ challenge_id: challengeId, password }),
+    },
+  );
+}
+
+export async function telegramGetDialogsApi(): Promise<{
+  dialogs: import("./types").TelegramDialogItem[];
+}> {
+  return apiFetch<{ dialogs: import("./types").TelegramDialogItem[] }>(
+    "/api/v1/integrations/telegram/dialogs",
+  );
+}
+
+export async function telegramIngestDialogsApi(
+  personaId: string,
+  dialogs: Array<{
+    chat_id: number;
+    name: string;
+    is_user: boolean;
+    is_group: boolean;
+  }>,
+  limit = 500,
+): Promise<import("./types").TelegramIngestResult> {
+  const res = await apiFetch<
+    BackendIndexingJobQueued | import("./types").TelegramIngestResult
+  >("/api/v1/integrations/telegram/ingest", {
+    method: "POST",
+    body: JSON.stringify({ persona_id: personaId, dialogs, limit }),
+  });
+  if (!("job_id" in res)) {
+    return res;
+  }
+  const result = await pollIndexingJob(res.job_id);
+  const warnings = Array.isArray(result.warnings)
+    ? result.warnings.map((w) => String(w))
+    : [];
+  return {
+    conversations_saved: Number(result.conversations_saved ?? 0),
+    messages_saved: Number(result.messages_saved ?? 0),
+    warnings,
+  };
+}
+
 export const ACTIVE_PLATFORMS: Platform[] = [
   "telegram",
   "instagram",

@@ -111,6 +111,47 @@ export interface ZipUploadResult {
   warnings: string[];
 }
 
+export interface TelegramSendCodeResponse {
+  challenge_id: string;
+  status: string;
+  delivery_type: string | null;
+  next_type: string | null;
+  timeout: number | null;
+}
+
+export interface TelegramCancelCodeResponse {
+  status: string;
+  cancelled: boolean;
+}
+
+export interface TelegramUserInfo {
+  id: number;
+  username: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  phone: string | null;
+}
+
+export interface TelegramVerifyResponse {
+  status: string;
+  challenge_id: string | null;
+  account: TelegramUserInfo | null;
+}
+
+export interface TelegramDialogItem {
+  chat_id: number;
+  name: string;
+  is_group: boolean;
+  is_user: boolean;
+  unread_count: number;
+}
+
+export interface TelegramIngestResult {
+  conversations_saved: number;
+  messages_saved: number;
+  warnings: string[];
+}
+
 /** Composite identity strictly matching (workspace_id, platform, contact_id). */
 export interface ContactKey {
   workspace_id: string;

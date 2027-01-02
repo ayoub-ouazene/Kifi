@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Bot,
@@ -604,6 +605,13 @@ export default function ChannelsPage() {
                 <li key={lim}>{lim}</li>
               ))}
             </ul>
+            <div className="pt-2">
+              <Link href="/ingestion?source=mtproto">
+                <Button size="sm" variant="secondary">
+                  Open MTProto historical import →
+                </Button>
+              </Link>
+            </div>
           </div>
         )}
       </section>
