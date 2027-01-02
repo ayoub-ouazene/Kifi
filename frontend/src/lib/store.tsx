@@ -14,13 +14,16 @@ import {
   USE_MOCKS,
   createPersonaApi,
   createRuleApi,
+  createTelegramBotLinkApi,
   deletePersonaApi,
   deleteRuleApi,
   getMeApi,
+  getTelegramBotStatusApi,
   indexRagApi,
   listConversationsApi,
   listPersonasApi,
   logoutApi,
+  unlinkTelegramBotApi,
   updatePersonaApi,
   updateRuleApi,
   updateSelectionApi,
@@ -37,6 +40,8 @@ import type {
   Persona,
   PersonaStatus,
   Platform,
+  TelegramBotLinkResponse,
+  TelegramBotStatusResponse,
   WorkspaceSnapshot,
 } from "./api/types";
 
@@ -104,10 +109,43 @@ interface WorkspaceContextValue {
   revokeApiKey: (keyId: string) => void;
   topUpWallet: (amountDzd: number) => void;
   toggleEscalationBotLinked: () => void;
+  generateTelegramBotLink: () => Promise<TelegramBotLinkResponse | null>;
+  refreshTelegramBotStatus: () => Promise<TelegramBotStatusResponse | null>;
+  unlinkTelegramBot: () => Promise<void>;
   completeChannelAction: (channelId: string) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
+
+function applyTelegramBotStatus(
+  prev: WorkspaceSnapshot,
+  status: TelegramBotStatusResponse,
+): WorkspaceSnapshot {
+  return {
+    ...prev,
+    user: {
+      ...prev.user,
+      telegram_chat_id: status.telegram_chat_id,
+      telegram_username: status.telegram_username,
+    },
+    escalation_bot: {
+      ...prev.escalation_bot,
+      linked: status.linked,
+      telegram_chat_id: status.telegram_chat_id,
+      telegram_username: status.telegram_username,
+      bot_handle: status.escalation_bot_username || prev.escalation_bot.bot_handle,
+      business_bot_handle:
+        status.business_bot_username ||
+        prev.escalation_bot.business_bot_handle ||
+        "kifi_reply_bot",
+      business_connected: status.business_connected,
+      business_can_reply: status.business_can_reply,
+      business_connection_id: status.business_connection_id,
+      extra_rights_warning: status.extra_rights_warning,
+      live_api_available: true,
+    },
+  };
+}
 
 function createEmptyLiveSnapshot(): WorkspaceSnapshot {
   const seed = createInitialWorkspaceSnapshot();
@@ -131,6 +169,17 @@ function createEmptyLiveSnapshot(): WorkspaceSnapshot {
       linked: false,
       telegram_username: null,
       telegram_chat_id: null,
+      business_bot_handle:
+        seed.escalation_bot.business_bot_handle ||
+        process.env.NEXT_PUBLIC_TELEGRAM_BUSINESS_BOT_USERNAME ||
+        "kifi_reply_bot",
+      business_connected: false,
+      business_can_reply: false,
+      business_connection_id: null,
+      extra_rights_warning: [],
+      link_url: null,
+      link_expires_at: null,
+      live_api_available: true,
     },
     overview: {
       workspace_id: "",
@@ -166,22 +215,35 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     setApiError(null);
     try {
-      const [user, personas] = await Promise.all([
+      const [user, personas, botStatus] = await Promise.all([
         getMeApi(),
         listPersonasApi(),
+        getTelegramBotStatusApi()
+          .then((res) => ({ available: true as const, data: res }))
+          .catch(() => ({ available: false as const, data: null })),
       ]);
       const chosenId = personas[0]?.id ?? "";
       const conversations = chosenId
         ? await listConversationsApi(chosenId).catch(() => [])
         : [];
 
-      setData((prev) => ({
-        ...prev,
-        user,
-        personas,
-        conversations,
-        overview: { ...prev.overview, workspace_id: user.id },
-      }));
+      setData((prev) => {
+        const base: WorkspaceSnapshot = {
+          ...prev,
+          user,
+          personas,
+          conversations,
+          overview: { ...prev.overview, workspace_id: user.id },
+          escalation_bot: {
+            ...prev.escalation_bot,
+            linked: user.telegram_chat_id !== null,
+            telegram_chat_id: user.telegram_chat_id,
+            telegram_username: user.telegram_username,
+            live_api_available: botStatus.available,
+          },
+        };
+        return botStatus.data ? applyTelegramBotStatus(base, botStatus.data) : base;
+      });
       setActivePersonaId((curr) =>
         curr && personas.some((p) => p.id === curr) ? curr : chosenId,
       );
@@ -762,6 +824,140 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  const generateTelegramBotLink =
+    useCallback(async (): Promise<TelegramBotLinkResponse | null> => {
+      if (USE_MOCKS) {
+        const mockRes: TelegramBotLinkResponse = {
+          linked: data.escalation_bot.linked,
+          telegram_username: data.escalation_bot.telegram_username,
+          expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+          escalation_bot_username: data.escalation_bot.bot_handle,
+          escalation_bot_url: `https://t.me/${data.escalation_bot.bot_handle}?start=demo-token`,
+          business_bot_username:
+            data.escalation_bot.business_bot_handle || "kifi_reply_bot",
+          business_bot_url: `https://t.me/${data.escalation_bot.business_bot_handle || "kifi_reply_bot"}`,
+        };
+        setData((prev) => ({
+          ...prev,
+          escalation_bot: {
+            ...prev.escalation_bot,
+            link_url: mockRes.escalation_bot_url,
+            link_expires_at: mockRes.expires_at,
+          },
+        }));
+        return mockRes;
+      }
+      try {
+        const res = await createTelegramBotLinkApi();
+        setData((prev) => ({
+          ...prev,
+          escalation_bot: {
+            ...prev.escalation_bot,
+            linked: res.linked,
+            telegram_username: res.telegram_username,
+            bot_handle:
+              res.escalation_bot_username || prev.escalation_bot.bot_handle,
+            business_bot_handle:
+              res.business_bot_username ||
+              prev.escalation_bot.business_bot_handle ||
+              "kifi_reply_bot",
+            link_url: res.escalation_bot_url,
+            link_expires_at: res.expires_at,
+            live_api_available: true,
+          },
+        }));
+        return res;
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
+          setData((prev) => ({
+            ...prev,
+            escalation_bot: {
+              ...prev.escalation_bot,
+              live_api_available: false,
+            },
+          }));
+          return null;
+        }
+        throw err;
+      }
+    }, [
+      data.escalation_bot.bot_handle,
+      data.escalation_bot.business_bot_handle,
+      data.escalation_bot.linked,
+      data.escalation_bot.telegram_username,
+    ]);
+
+  const refreshTelegramBotStatus =
+    useCallback(async (): Promise<TelegramBotStatusResponse | null> => {
+      if (USE_MOCKS) {
+        return {
+          linked: data.escalation_bot.linked,
+          telegram_chat_id: data.escalation_bot.telegram_chat_id,
+          telegram_username: data.escalation_bot.telegram_username,
+          escalation_bot_username: data.escalation_bot.bot_handle,
+          business_bot_username:
+            data.escalation_bot.business_bot_handle || "kifi_reply_bot",
+          business_connected: Boolean(data.escalation_bot.business_connected ?? true),
+          business_can_reply: Boolean(data.escalation_bot.business_can_reply ?? true),
+          business_connection_id:
+            data.escalation_bot.business_connection_id ?? "bc_algiers_9f8a12",
+          extra_rights_warning: data.escalation_bot.extra_rights_warning ?? [],
+        };
+      }
+      try {
+        const status = await getTelegramBotStatusApi();
+        setData((prev) => applyTelegramBotStatus(prev, status));
+        return status;
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
+          setData((prev) => ({
+            ...prev,
+            escalation_bot: {
+              ...prev.escalation_bot,
+              live_api_available: false,
+            },
+          }));
+          return null;
+        }
+        throw err;
+      }
+    }, [data.escalation_bot]);
+
+  const unlinkTelegramBot = useCallback(async () => {
+    if (USE_MOCKS) {
+      setData((prev) => ({
+        ...prev,
+        escalation_bot: {
+          ...prev.escalation_bot,
+          linked: false,
+          telegram_chat_id: null,
+          telegram_username: null,
+          link_url: null,
+          link_expires_at: null,
+        },
+      }));
+      return;
+    }
+    await unlinkTelegramBotApi();
+    setData((prev) => ({
+      ...prev,
+      user: {
+        ...prev.user,
+        telegram_chat_id: null,
+        telegram_username: null,
+      },
+      escalation_bot: {
+        ...prev.escalation_bot,
+        linked: false,
+        telegram_chat_id: null,
+        telegram_username: null,
+        link_url: null,
+        link_expires_at: null,
+        live_api_available: true,
+      },
+    }));
+  }, []);
+
   const completeChannelAction = useCallback((channelId: string) => {
     setData((prev) => ({
       ...prev,
@@ -809,6 +1005,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       revokeApiKey,
       topUpWallet,
       toggleEscalationBotLinked,
+      generateTelegramBotLink,
+      refreshTelegramBotStatus,
+      unlinkTelegramBot,
       completeChannelAction,
     }),
     [
@@ -837,6 +1036,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       revokeApiKey,
       topUpWallet,
       toggleEscalationBotLinked,
+      generateTelegramBotLink,
+      refreshTelegramBotStatus,
+      unlinkTelegramBot,
       completeChannelAction,
     ],
   );

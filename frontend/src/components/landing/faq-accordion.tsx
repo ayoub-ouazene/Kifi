@@ -5,6 +5,10 @@ import { Plus } from "lucide-react";
 
 const FAQS = [
   {
+    q: "Which messaging channels are live right now?",
+    a: "Telegram is live end-to-end via Kifi's Connected Auto-Reply Bot (Secretary Mode) and Escalation Bot. Facebook Messenger, Instagram, and WhatsApp Business adapters and webhooks are implemented in the backend, while public production auto-replies on Meta channels are currently unavailable/deferred pending Meta Business Verification, App Review, and publication.",
+  },
+  {
     q: "Does Kifi really handle Algerian Darija, Arabizi, and French mixing?",
     a: "Yes. Kifi embeds your own cleaned chat history with algerianDeBERTa inside an isolated Qdrant tenant scope, detects whether you write in Arabizi (3, 7, 9, 5, 8, 2) or Arabic script, and explicitly blocks formal Modern Standard Arabic words like 'ماذا' or 'سوف' before replying.",
   },

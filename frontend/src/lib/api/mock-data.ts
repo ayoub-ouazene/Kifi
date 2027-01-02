@@ -73,6 +73,16 @@ export function createInitialWorkspaceSnapshot(): WorkspaceSnapshot {
       bot_handle:
         process.env.NEXT_PUBLIC_TELEGRAM_ESCALATION_BOT_USERNAME ||
         "kifi_escalation_bot",
+      business_bot_handle:
+        process.env.NEXT_PUBLIC_TELEGRAM_BUSINESS_BOT_USERNAME ||
+        "kifi_reply_bot",
+      business_connected: true,
+      business_can_reply: true,
+      business_connection_id: "bc_algiers_9f8a12",
+      extra_rights_warning: [],
+      link_url: null,
+      link_expires_at: null,
+      live_api_available: true,
     },
     personas: [
       {

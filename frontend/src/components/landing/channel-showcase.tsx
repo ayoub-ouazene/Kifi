@@ -89,7 +89,11 @@ export function ChannelShowcase() {
               <h3 className="font-display text-[22px] font-semibold tracking-[-0.02em] text-ink">
                 {spec.display_name}
               </h3>
-              {spec.recommended && <Badge tone="sage">Recommended</Badge>}
+              {spec.availability === "deferred_preview" ? (
+                <Badge tone="brass">Development preview</Badge>
+              ) : (
+                spec.recommended && <Badge tone="sage">Active now · Recommended</Badge>
+              )}
             </div>
 
             <div className="mt-4 rounded-2xl border border-line bg-paper p-4">
