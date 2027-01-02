@@ -802,6 +802,35 @@ async def test_db_business_connection_escalation_history_chat_id_and_resolver(
         await bad_resolver.get_outbound_token(ws, "telegram", "tg-fallback-acc") is None
     )
 
+    # Meta auth mode detects unified_login when Meta providers exist in DB.
+    async with sf() as session:
+        session.add(
+            SocialConnection(
+                user_id=user.id,
+                provider=SocialProvider.telegram,
+                external_user_id="meta-ig-unified-1",
+                granted_scope=json.dumps({"meta_auth_mode": "unified_login"}),
+                status=SocialConnectionStatus.active,
+            )
+        )
+        await session.commit()
+    assert (
+        await resolver.get_meta_auth_mode(ws, "instagram", "ig-default")
+        == "instagram_login"
+    )
+    assert (
+        await resolver.get_meta_auth_mode(ws, "messenger", "fb-page-77")
+        == "facebook_page"
+    )
+    monkeypatch.setattr(
+        "app.services.webhook_runtime._meta_social_providers",
+        lambda _plat: [SocialProvider.telegram],
+    )
+    assert (
+        await resolver.get_meta_auth_mode(ws, "instagram", "meta-ig-unified-1")
+        == "unified_login"
+    )
+
     # 4. ConversationHistoryProvider returns latest N ordered chronologically (oldest->newest).
     turns = await history_provider.get_recent_history(
         ContactKey(workspace_id=ws, platform="messenger", contact_id="contact-9"),

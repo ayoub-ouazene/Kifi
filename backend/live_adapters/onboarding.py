@@ -3,9 +3,10 @@
 from .schemas import ComplianceChecklistItem, Platform, PlatformOnboardingSpec
 
 _LAUNCH_META_NOTE = (
-    "Deferred to public launch: Meta App Review (Advanced Access), Business "
-    "Verification, Privacy Policy / Terms / Data Deletion URLs, and Live Mode "
-    "are required before onboarding general users. Test-role accounts work during development."
+    "Meta production approvals (Business Verification, App Review / Advanced "
+    "Access, provider verification where applicable, and Live Mode / Publish) "
+    "are not pursued for this student project now; only development/app-role "
+    "testing applies until those approvals are completed."
 )
 
 ONBOARDING_SPECS: tuple[PlatformOnboardingSpec, ...] = (
@@ -93,7 +94,7 @@ ONBOARDING_SPECS: tuple[PlatformOnboardingSpec, ...] = (
         ),
         setup_steps=[
             "Switch your Instagram account to Business or Creator if it is currently Personal.",
-            "In Kifi, click Connect Instagram and grant instagram_business_basic and instagram_business_manage_messages.",
+            "In Kifi, click Connect Instagram and complete Unified Login (Facebook Login for Business) or standalone Instagram Login permissions when available.",
             "Mandatory mobile toggle: Instagram App → Profile → ☰ → Settings → Messages and story replies → Message controls → Connected tools → toggle 'Allow access to messages' ON.",
             "If using a Creator account, note the initial sync activates webhook delivery.",
         ],

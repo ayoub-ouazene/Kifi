@@ -514,7 +514,22 @@ async def meta_webhook_ingest(
     return {"status": "ok"}  # Return 200 OK in < 5s; heavy work runs async
 ```
 
-> **Hosting Note:** Vercel is suitable for the frontend and stateless webhook handlers (`POST /webhooks/meta/*` returning `< 5s`), whereas persistent `aiogram` long-polling (`TelegramBusinessBotAdapter.start_polling()` / `TelegramEscalationBot`) requires a long-lived container host (Railway, Fly.io, Render, VPS, or Docker). If deploying the backend on Vercel serverless, switch both Telegram bots from long-polling to Telegram webhook mode instead.
+> **Hosting & Verification Note:** Vercel handles the frontend and stateless webhook HTTP handlers (`GET`/`POST /webhooks/meta/*` returning `< 5s`), whereas long-running `RAGWebSocketBridge` / debouncer state works best on a persistent container or with hosted Redis. **Observed status (2027-01-02):** `GET /health` passes in production, and Messenger/Instagram-via-FB-Login/WhatsApp callbacks are saved in Meta's dashboard. Messenger's `messages` (`v27.0`) dashboard sample delivered to `/webhooks/meta/messenger` with a green success toast, **but this was only a synthetic field test with dummy IDs and `test_message` (no Page was authorized and no E2E reply ran).** No Instagram event was sent, no Page/IG account is authorized, and no WhatsApp number is registered. At last inspection, **Business Verification was incomplete** and **`Publish` was disabled (the reason `Publish` was disabled was not established)**, alongside a dashboard warning that production webhooks are only delivered after publication. Distinguishing restricted development-mode testing by eligible app-role users (subject to Meta's rules and asset/account authorization) from outside-user production access—where App Review, Advanced Access for relevant permissions, and provider verification may apply (exact statuses/applicability unverified; students not claimed categorically ineligible)—live delivery remains unverified for both modes on this app. **Decision:** For this student project, Meta business verification, publication, and other Meta production approvals are intentionally **not** being pursued now (recorded as Meta platform limitations for future decisions).
+
+### A.1 Meta Channel OAuth, Data Deletion Callback & Dev Testing Guide
+
+- **Do NOT reuse `/webhooks/meta/*` as a Meta OAuth Redirect URI:** `/webhooks/meta/{messenger,instagram,whatsapp}` only verify `hub.challenge` and process signed `POST` event payloads. `LiveAdaptersConfig` and `MetaChannelOAuthClient` reject any `META_CHANNEL_REDIRECT_URI` containing `/webhooks/meta/`.
+- **Completed in `backend/live_adapters/` (Member 3 integration layer):**
+  - `MetaChannelOAuthClient` (`live_adapters/meta_oauth.py`): builds authorization URLs (`get_authorize_url`), exchanges codes (`exchange_code`, preserving non-expiring SUAT tokens when `expires_in` is absent), discovers connected assets (`discover_messenger_pages`, `discover_instagram_assets`, `discover_whatsapp_assets`), inspects granted permissions (`inspect_granted_permissions`), and subscribes apps to webhooks (`subscribe_app` via `/{id}/subscribed_apps`).
+  - `MetaAuthMode` (`schemas.py`, `meta.py`, `webhook_runtime.py`): supports `"instagram_login"` (`graph.instagram.com`), `"facebook_page"`, and `"unified_login"` (`graph.facebook.com`).
+  - `MetaChannelConnectionStore` / `InMemoryMetaChannelConnectionStore`: persistence contract for `MetaChannelAsset` records.
+  - Data Deletion Callback helpers (`live_adapters/meta.py`): `verify_and_parse_meta_signed_request(signed_request, META_APP_SECRET)` and `build_meta_data_deletion_response(user_id, status_url_base)`.
+- **Remaining Teammate Scope (Untouched — Assigned to Chouaib / Mouatez):**
+  - **Chouaib (M4 — FastAPI Routes):** Wire `GET /channels`, `/channels/meta/{platform}/login`, `/channels/meta/callback`, `DELETE /channels/{platform}/{account_id}` using `MetaChannelOAuthClient`, `POST /webhooks/meta/data-deletion` using `verify_and_parse_meta_signed_request` + `build_meta_data_deletion_response`, and `GET /api/v1/integrations/onboarding-specs` using `list_onboarding_specs()`.
+  - **Mouatez (M5 — DB Models/Alembic):** Extend `SocialProvider` enum and `social_connections` in `db/models.py` for Meta channel tokens + `meta_auth_mode` (and clean up legacy `reddit` entries).
+- **How Teammates Can Test Meta Locally / Dev-Mode Without Production Approvals:**
+  1. **Synthetic Webhook Test:** Click **Test** on `messages` (`v27.0`) in Meta App Dashboard → Webhooks targeting `PUBLIC_BASE_URL/webhooks/meta/{messenger,instagram,whatsapp}` (verifies challenge, HMAC signature, and payload parser end-to-end).
+  2. **Dev-Only Token Override Test (No OAuth DB Schema Needed Yet):** Seed an `Account` row (`acc_name` = Page ID, IG ID, or WhatsApp `phone_number_id`) and set `META_MESSENGER_ACCESS_TOKEN`, `META_INSTAGRAM_ACCESS_TOKEN`, or `WHATSAPP_TEST_PHONE_NUMBER_ID` + `WHATSAPP_TEST_ACCESS_TOKEN` in `.env` (`DbAccountResolver` reads these automatically). Note that pre-publication live delivery is subject to Meta's development/app-role rules and remains unverified against this app's dashboard warning banner.
 
 ### B. Telegram Business Bot (`telegram_business.py` — **Kifi Auto-Reply**, Primary Live Mode)
 
@@ -593,15 +608,20 @@ Inside `TelegramEscalationBot`'s `on_escalation_action(result)` callback, load t
 | Variable | Module | Description |
 |---|---|---|
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` | `auth` | Google OAuth 2.0 credentials |
-| `META_APP_ID` / `META_APP_SECRET` | `app` / `live_adapters` | Meta Business App credentials & webhook HMAC-SHA256 secret (messaging/webhooks only) |
+| `META_APP_ID` / `META_APP_SECRET` | `app` / `live_adapters` | Meta Business App credentials & webhook HMAC-SHA256 / `signed_request` secret |
+| `META_CHANNEL_REDIRECT_URI` | `live_adapters` | Dedicated OAuth callback URI for Meta channel connections (must never point to `/webhooks/meta/*`) |
+| `META_IG_APP_ID` / `META_IG_APP_SECRET` | `live_adapters` | Optional Instagram App credentials if standalone IG Login uses a child app ID/secret (default to `META_APP_ID`/`SECRET`) |
+| `META_IG_UNIFIED_LOGIN_CONFIG_ID` | `live_adapters` | Facebook Login for Business `config_id` for Instagram Unified Login |
+| `META_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID` | `live_adapters` | Facebook Login for Business `config_id` for WhatsApp Embedded Signup |
 | `PUBLIC_BASE_URL` | `live_adapters` | Public HTTPS base URL (`ngrok` in local dev, API domain in prod) |
 | `META_MESSENGER_WEBHOOK_URL` / `META_INSTAGRAM_WEBHOOK_URL` / `META_WHATSAPP_WEBHOOK_URL` | `live_adapters` | Copy-paste URLs for Meta's 3 webhook panels (auto-derived from `PUBLIC_BASE_URL` when blank) |
 | `META_WEBHOOK_VERIFY_TOKEN` | `live_adapters` | Shared secret verified on all 3 `GET /webhooks/meta/{platform}` challenges |
 | `META_MESSENGER_VERIFY_TOKEN` / `META_INSTAGRAM_VERIFY_TOKEN` / `META_WHATSAPP_VERIFY_TOKEN` | `live_adapters` | Optional per-product verify token overrides (fall back to `META_WEBHOOK_VERIFY_TOKEN`) |
 | `META_GRAPH_API_VERSION` | `live_adapters` | Meta Graph API version prefix (default `v27.0`) |
-| `META_IG_GRAPH_BASE_URL` | `live_adapters` | Instagram Login Graph base URL (default `https://graph.instagram.com`) |
-| `META_FB_GRAPH_BASE_URL` | `live_adapters` | Messenger / Page-linked IG Graph base URL (default `https://graph.facebook.com`) |
+| `META_IG_GRAPH_BASE_URL` | `live_adapters` | Standalone Instagram Login Graph base URL (`https://graph.instagram.com`); `"facebook_page"` and `"unified_login"` modes route to `META_FB_GRAPH_BASE_URL` |
+| `META_FB_GRAPH_BASE_URL` | `live_adapters` | Messenger / Page-linked IG / Unified Login Graph base URL (default `https://graph.facebook.com`) |
 | `WHATSAPP_CLOUD_API_BASE_URL` | `live_adapters` | WhatsApp Cloud API base URL (default `https://graph.facebook.com`) |
+| `META_MESSENGER_ACCESS_TOKEN` / `META_INSTAGRAM_ACCESS_TOKEN` | `webhook_runtime` | Optional local/dev Page or IG access token overrides when `SocialProvider` DB rows are not configured yet |
 | `WHATSAPP_TEST_PHONE_NUMBER_ID` / `WHATSAPP_TEST_ACCESS_TOKEN` | `live_adapters` | Optional local WhatsApp Cloud API test helpers (leave blank in shared envs) |
 | `LIVE_DEBOUNCE_SECONDS` | `live_adapters` | Sliding debounce window in seconds (default `3.0`) |
 | `LIVE_TYPING_DELAY_MIN_S` / `LIVE_TYPING_DELAY_MAX_S` | `live_adapters` | Inter-bubble typing delay bounds in seconds (default `0.4` / `1.2`) |

@@ -1116,10 +1116,16 @@ class DbAccountResolver:
                                 if isinstance(meta, dict)
                                 else None
                             )
-                            if mode in {"instagram_login", "facebook_page"}:
+                            if mode in {
+                                "instagram_login",
+                                "facebook_page",
+                                "unified_login",
+                            }:
                                 return mode  # type: ignore[return-value]
                         except ValueError:
                             pass
+                    if "unified_login" in scope:
+                        return "unified_login"
                     if "facebook_page" in scope:
                         return "facebook_page"
                     if "instagram_login" in scope:
