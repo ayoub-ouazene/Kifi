@@ -108,6 +108,12 @@ interface WorkspaceContextValue {
   createApiKey: (label: string, personaId: string) => { secret: string };
   revokeApiKey: (keyId: string) => void;
   topUpWallet: (amountDzd: number) => void;
+  generateDemoDigest: (
+    hours: number,
+    platform: Platform | "all",
+    groupName?: string,
+  ) => void;
+  toggleDailyDigest: (enabled: boolean, time?: string) => void;
   toggleEscalationBotLinked: () => void;
   generateTelegramBotLink: () => Promise<TelegramBotLinkResponse | null>;
   refreshTelegramBotStatus: () => Promise<TelegramBotStatusResponse | null>;
@@ -814,6 +820,59 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  const generateDemoDigest = useCallback(
+    (hours: number, platform: Platform | "all", groupName?: string) => {
+      const targetPlatform: Platform =
+        platform === "all" ? "telegram" : platform;
+      const nowIso = new Date().toISOString();
+      const label =
+        groupName?.trim() ||
+        (targetPlatform === "whatsapp"
+          ? "Livraison & Commandes — Alger"
+          : "ENSIA Promo Dev & PFE");
+      setData((prev) => ({
+        ...prev,
+        digests: [
+          {
+            id: `dig-${Date.now()}`,
+            group_name: `${label} (${hours}h digest)`,
+            platform: targetPlatform,
+            messages_scanned: 164,
+            noise_filtered: 121,
+            generated_at: nowIso,
+            bullets: [
+              {
+                text: `Confirmed ${hours}h sprint wrap-up and deployment freeze checklist before tonight's demo.`,
+                source_tag: `${targetPlatform} · last ${hours}h`,
+                participants: ["Yacine", "Meriem", "Ayoub"],
+              },
+              {
+                text: "Delivery partner confirmed 600 DZD intra-Algiers rate and requested updated phone contact for pickups.",
+                source_tag: `${targetPlatform} · Action item`,
+                participants: ["Karim"],
+              },
+              {
+                text: "Shared updated Vercel preview URL and asked teammates to test Darija Arabizi edge cases.",
+                source_tag: `${targetPlatform} · Decision`,
+                participants: ["Ayoub", "Moncef"],
+              },
+            ],
+          },
+          ...prev.digests,
+        ],
+      }));
+    },
+    [],
+  );
+
+  const toggleDailyDigest = useCallback((enabled: boolean, time?: string) => {
+    setData((prev) => ({
+      ...prev,
+      daily_digest_enabled: enabled,
+      daily_digest_time: time ?? prev.daily_digest_time ?? "20:00",
+    }));
+  }, []);
+
   const toggleEscalationBotLinked = useCallback(() => {
     setData((prev) => ({
       ...prev,
@@ -1004,6 +1063,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       createApiKey,
       revokeApiKey,
       topUpWallet,
+      generateDemoDigest,
+      toggleDailyDigest,
       toggleEscalationBotLinked,
       generateTelegramBotLink,
       refreshTelegramBotStatus,
@@ -1035,6 +1096,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       createApiKey,
       revokeApiKey,
       topUpWallet,
+      generateDemoDigest,
+      toggleDailyDigest,
       toggleEscalationBotLinked,
       generateTelegramBotLink,
       refreshTelegramBotStatus,
