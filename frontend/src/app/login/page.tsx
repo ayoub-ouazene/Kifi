@@ -62,16 +62,15 @@ export default function LoginPage() {
     }
   }
 
-  function handleOAuth(provider: "Google" | "Meta") {
+  function handleGoogleOAuth() {
     if (!USE_MOCKS) {
       clearAccessToken();
-      const path = provider === "Google" ? "/auth/google/login" : "/auth/meta/login";
-      window.location.href = `${API_BASE_URL}${path}`;
+      window.location.href = `${API_BASE_URL}/auth/google/login`;
       return;
     }
     notify({
-      title: `${provider} sign-in simulated`,
-      description: `Opening ${provider} authorization preview (demo mode).`,
+      title: "Google sign-in simulated",
+      description: "Opening Google authorization preview (demo mode).",
       variant: "info",
     });
     window.setTimeout(() => router.push("/dashboard"), 320);
@@ -157,30 +156,22 @@ export default function LoginPage() {
 
           {USE_MOCKS ? (
             <div className="mb-5 rounded-xl border border-dashed border-line-strong bg-surface-2/70 px-3.5 py-2.5 text-[12.5px] text-ink-muted">
-              Demo mode is enabled. Enter any 6+ character password or try Google / Meta previews below.
+              Demo mode is enabled. Enter any 6+ character password or try Google sign-in below.
             </div>
           ) : (
             <div className="mb-5 rounded-xl border border-[#bddacd] bg-sage-soft/65 px-3.5 py-2.5 text-[12.5px] text-ink-muted">
-              Live workspace active — sign in with Google, Meta, or your email account.
+              Live workspace active — sign in with Google or your email account.
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3 mb-5">
+          <div className="mb-5">
             <Button
               type="button"
               variant="secondary"
-              onClick={() => handleOAuth("Google")}
+              onClick={handleGoogleOAuth}
               className="w-full"
             >
-              Google
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => handleOAuth("Meta")}
-              className="w-full"
-            >
-              Meta
+              Continue with Google
             </Button>
           </div>
 

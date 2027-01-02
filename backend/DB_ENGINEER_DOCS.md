@@ -203,25 +203,24 @@ erDiagram
 
 ### Normalized Contract (`OAuthUserProfile`)
 
-`GoogleOAuth.get_user_profile(code)` and `MetaOAuth.get_user_profile(code)` return a Pydantic v2 `OAuthUserProfile`:
+`GoogleOAuth.get_user_profile(code)` returns a Pydantic v2 `OAuthUserProfile` *(Meta user SSO was removed; `AuthProvider.meta` remains in `db/models.py` only for backward compatibility without requiring a migration)*:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `provider` | `"google" \| "meta"` | OAuth provider name |
-| `provider_user_id` | `str` | Google `sub` or Meta `id` (authoritative external key) |
-| `email` | `str \| None` | Provider email; Meta may omit it |
+| `provider` | `"google"` | OAuth provider name |
+| `provider_user_id` | `str` | Google `sub` (authoritative external key) |
+| `email` | `str \| None` | Provider email address |
 | `name` | `str \| None` | Provider display name |
 | `avatar_url` | `str \| None` | Profile image URL |
 
 ### Current `users` Table Alignment (`db/models.py`)
 
-`User` uses UUID primary keys (`id: uuid.UUID`) and stores `auth_provider` (`local` | `google` | `meta`) and `provider_user_id`.
+`User` uses UUID primary keys (`id: uuid.UUID`) and stores `auth_provider` (`local` | `google`, with legacy `meta` enum preserved) and `provider_user_id`.
 
 ### Account-Linking Rules
 
 1. Lookup by `(User.auth_provider == provider, User.provider_user_id == profile.provider_user_id)` first.
 2. Only link by `lower(User.email)` when `profile.email` is verified and you explicitly guard against cross-provider account takeover (never silently log a local/password user in via an unverified email match).
-3. If Meta omits `email`, **never** attempt email matching—resolve strictly by `(auth_provider, provider_user_id)`.
 
 ---
 

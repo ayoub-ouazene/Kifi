@@ -13,7 +13,7 @@ const SETUP_STEPS = [
   {
     step: "01",
     title: "Create your account",
-    detail: "Email, Google, or Meta Login.",
+    detail: "Email or Google Login.",
   },
   {
     step: "02",
@@ -40,16 +40,15 @@ export default function SignupPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  function handleOAuth(provider: "Google" | "Meta") {
+  function handleGoogleOAuth() {
     if (!USE_MOCKS) {
       clearAccessToken();
-      const path = provider === "Google" ? "/auth/google/login" : "/auth/meta/login";
-      window.location.href = `${API_BASE_URL}${path}`;
+      window.location.href = `${API_BASE_URL}/auth/google/login`;
       return;
     }
     notify({
-      title: `${provider} sign-up simulated`,
-      description: `Opening ${provider} onboarding preview (demo mode).`,
+      title: "Google sign-up simulated",
+      description: "Opening Google onboarding preview (demo mode).",
       variant: "info",
     });
     window.setTimeout(() => router.push("/personas"), 320);
@@ -164,22 +163,14 @@ export default function SignupPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 mb-5">
+          <div className="mb-5">
             <Button
               type="button"
               variant="secondary"
-              onClick={() => handleOAuth("Google")}
+              onClick={handleGoogleOAuth}
               className="w-full"
             >
-              Google
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => handleOAuth("Meta")}
-              className="w-full"
-            >
-              Meta
+              Continue with Google
             </Button>
           </div>
 

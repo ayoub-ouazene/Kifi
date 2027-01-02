@@ -1,4 +1,4 @@
-"""Standalone CLI script to verify Google and Meta OAuth2 login flows locally."""
+"""Standalone CLI script to verify the Google OAuth2 login flow locally."""
 
 import argparse
 import asyncio
@@ -9,7 +9,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from auth import GoogleOAuth, MetaOAuth, generate_state, verify_state
+from auth import GoogleOAuth, generate_state, verify_state
 from auth.config import settings
 
 
@@ -26,18 +26,6 @@ def _resolve_google_client() -> GoogleOAuth:
     return GoogleOAuth(
         client_id=client_id, client_secret=client_secret, redirect_uri=redirect_uri
     )
-
-
-def _resolve_meta_client() -> MetaOAuth:
-    """Build a ``MetaOAuth`` client from environment variables or config."""
-    app_id = os.getenv("META_APP_ID") or settings.meta_app_id
-    app_secret = os.getenv("META_APP_SECRET") or settings.meta_app_secret
-    redirect_uri = os.getenv("META_REDIRECT_URI") or settings.meta_redirect_uri
-    if not app_id or not app_secret or not redirect_uri:
-        raise RuntimeError(
-            "META_APP_ID, META_APP_SECRET, and META_REDIRECT_URI must be set in backend/.env"
-        )
-    return MetaOAuth(app_id=app_id, app_secret=app_secret, redirect_uri=redirect_uri)
 
 
 def _capture_localhost_callback(
@@ -140,25 +128,21 @@ def _extract_code_and_verify_state(
 
 
 async def run_oauth_flow(
-    provider: str,
     *,
     open_browser: bool = True,
     manual: bool = False,
 ) -> None:
-    """Run an interactive browser-based OAuth2 verification flow for Google or Meta.
+    """Run an interactive browser-based OAuth2 verification flow for Google.
 
     Args:
-        provider: Either ``"google"`` or ``"meta"``.
         open_browser: Whether to automatically open the login URL in the default browser.
         manual: If ``True``, skip the temporary local callback server and prompt to paste.
     """
-    client = (
-        _resolve_google_client() if provider == "google" else _resolve_meta_client()
-    )
+    client = _resolve_google_client()
     state = generate_state()
     login_url = client.get_login_url(state)
 
-    print(f"\n=== {provider.upper()} OAuth Login ===")
+    print("\n=== GOOGLE OAuth Login ===")
     print(f"Login URL:\n{login_url}\n")
 
     parsed_redirect = urlparse(client.redirect_uri)
@@ -203,19 +187,21 @@ async def run_oauth_flow(
         code = _extract_code_and_verify_state(pasted, state)
 
     profile = await client.get_user_profile(code)
-    print(f"\n{provider.upper()} OAuth verified! Normalized profile:")
+    print("\nGOOGLE OAuth verified! Normalized profile:")
     print(profile.model_dump_json(indent=2))
 
 
 async def main() -> None:
-    """Parse CLI arguments and run Google and/or Meta OAuth verification."""
+    """Parse CLI arguments and run Google OAuth verification."""
     parser = argparse.ArgumentParser(
-        description="Test Google and Meta OAuth2 login flows with browser simulation."
+        description="Test Google OAuth2 login flow with browser simulation."
     )
     parser.add_argument(
         "provider",
-        choices=["google", "meta", "all"],
-        help="Which OAuth provider to verify.",
+        nargs="?",
+        default="google",
+        choices=["google"],
+        help="Which OAuth provider to verify (google).",
     )
     parser.add_argument(
         "--no-browser",
@@ -229,13 +215,10 @@ async def main() -> None:
     )
     args = parser.parse_args()
 
-    providers = ["google", "meta"] if args.provider == "all" else [args.provider]
-    for provider in providers:
-        await run_oauth_flow(
-            provider,
-            open_browser=not args.no_browser,
-            manual=args.manual,
-        )
+    await run_oauth_flow(
+        open_browser=not args.no_browser,
+        manual=args.manual,
+    )
 
 
 if __name__ == "__main__":

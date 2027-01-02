@@ -134,7 +134,7 @@ async def upsert_oauth_user(
     *,
     email_verified: bool = False,
 ) -> User:
-    """Find or create a ``User`` for a verified Google or Meta OAuth profile.
+    """Find or create a ``User`` for a verified Google OAuth profile.
 
     Looks up strictly by ``(auth_provider, provider_user_id)`` first. If no
     provider match exists and ``profile.email`` is set, checks for an existing
@@ -144,7 +144,7 @@ async def upsert_oauth_user(
 
     Args:
         session: Active async database session.
-        profile: Normalized profile returned by ``GoogleOAuth`` or ``MetaOAuth``.
+        profile: Normalized profile returned by ``GoogleOAuth``.
         email_verified: Whether the caller verified email ownership before
             binding an existing same-provider row with missing ``provider_user_id``.
 
