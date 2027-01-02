@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Code2, Copy, KeyRound, Plus, Trash2 } from "lucide-react";
+import { BookOpen, Code2, Copy, ExternalLink, KeyRound, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
@@ -112,19 +112,41 @@ print(resp.json())`,
           </p>
         </div>
 
-        <Dialog
-          open={createOpen}
-          onOpenChange={(open) => {
-            setCreateOpen(open);
-            if (!open) setRevealedSecret(null);
-          }}
-        >
-          <DialogTrigger asChild>
-            <Button size="sm" disabled={!USE_MOCKS}>
-              <Plus className="h-4 w-4" />
-              New API key
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={`${API_BASE_URL}/docs`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Button size="sm" variant="secondary" type="button">
+              <BookOpen className="h-3.5 w-3.5" />
+              Swagger Docs
+              <ExternalLink className="h-3 w-3" />
             </Button>
-          </DialogTrigger>
+          </a>
+          <a
+            href={`${API_BASE_URL}/redoc`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Button size="sm" variant="outline" type="button">
+              ReDoc
+              <ExternalLink className="h-3 w-3" />
+            </Button>
+          </a>
+          <Dialog
+            open={createOpen}
+            onOpenChange={(open) => {
+              setCreateOpen(open);
+              if (!open) setRevealedSecret(null);
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button size="sm" disabled={!USE_MOCKS}>
+                <Plus className="h-4 w-4" />
+                New API key
+              </Button>
+            </DialogTrigger>
           <DialogContent
             title="Create developer API key"
             description="Secrets are displayed once at creation and stored hashed on the server."
@@ -193,6 +215,7 @@ print(resp.json())`,
             )}
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       {/* Keys Table */}
@@ -311,6 +334,39 @@ print(resp.json())`,
         <pre className="overflow-x-auto rounded-xl border border-obsidian-line bg-[#0e1110] p-4 font-mono text-[12px] leading-relaxed text-[#dbe3de]">
           {snippets[lang]}
         </pre>
+      </section>
+
+      {/* Endpoint Payload & Response Contract Reference */}
+      <section className="grid gap-4 lg:grid-cols-2">
+        <div className="rounded-2xl border border-line bg-surface p-5 space-y-2.5">
+          <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-ink-subtle">
+            Request Contract · GenerateReplyRequest
+          </p>
+          <pre className="overflow-x-auto rounded-xl border border-line bg-paper p-3.5 font-mono text-[11.5px] leading-relaxed text-ink">
+{`{
+  "message": "Salam khoya?",           // or "messages": [{ sender, text, timestamp }]
+  "contact_id": "tg_901",              // optional thread key (120s burst debounce)
+  "mode": "live_reply",                // "live_reply" | "playground" | "summarize"
+  "metadata": { "platform": "telegram" }
+}`}
+          </pre>
+        </div>
+        <div className="rounded-2xl border border-line bg-surface p-5 space-y-2.5">
+          <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-ink-subtle">
+            Response Contract · GenerateReplyResponse
+          </p>
+          <pre className="overflow-x-auto rounded-xl border border-line bg-paper p-3.5 font-mono text-[11.5px] leading-relaxed text-ink">
+{`{
+  "persona_id": "${samplePersonaId}",
+  "request_id": "req_...",
+  "confidence_score": 0.91,
+  "escalated": false,
+  "escalation_reason": null,
+  "messages_to_send": ["Wa3likoum salam khoya!", "Labas?"],
+  "tokens_used": 94
+}`}
+          </pre>
+        </div>
       </section>
     </div>
   );

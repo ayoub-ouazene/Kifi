@@ -335,6 +335,20 @@ export default function DashboardPage() {
                     </div>
                     <PersonaBadge status={persona.status} />
                   </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <Link
+                      href="/playground"
+                      className="rounded-lg border border-line bg-surface px-2.5 py-1 text-[11.5px] font-medium text-ink hover:border-line-strong"
+                    >
+                      Test reply
+                    </Link>
+                    <Link
+                      href="/channels"
+                      className="rounded-lg border border-line bg-surface px-2.5 py-1 text-[11.5px] font-medium text-accent hover:border-accent/50"
+                    >
+                      Connect Agent →
+                    </Link>
+                  </div>
                   {persona.verification && !persona.verification.passed && (
                     <p dir="auto" className="mt-2 flex items-start gap-1.5 rounded-lg bg-brass-soft px-2.5 py-1.5 text-[11.5px] text-brass">
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

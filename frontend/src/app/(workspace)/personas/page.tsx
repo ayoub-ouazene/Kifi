@@ -4,7 +4,9 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Bot,
   CheckCircle2,
+  Link2,
   Plus,
   ShieldCheck,
   Sparkles,
@@ -14,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { QuickTestDrawer } from "@/components/workspace/quick-test-drawer";
 import { useToast } from "@/components/providers";
 import { USE_MOCKS } from "@/lib/api/client";
 import { useWorkspace } from "@/lib/store";
@@ -43,6 +46,7 @@ export default function PersonasPage() {
   const [ruleType, setRuleType] = useState<BehavioralRuleType>("negative_constraint");
   const [ruleText, setRuleText] = useState("");
   const [ruleError, setRuleError] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const selected =
@@ -365,7 +369,22 @@ export default function PersonasPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setDrawerOpen(true)}
+                  >
+                    <Bot className="h-3.5 w-3.5" />
+                    Test Chat
+                  </Button>
+                  <Link href="/channels">
+                    <Button type="button" size="sm" variant="outline">
+                      <Link2 className="h-3.5 w-3.5" />
+                      Connect Agent
+                    </Button>
+                  </Link>
                   <div className="flex items-center gap-2 rounded-full border border-line bg-paper px-3 py-1.5">
                     <span className="text-[12px] text-ink-muted">Active</span>
                     <Switch
@@ -693,6 +712,12 @@ export default function PersonasPage() {
           </div>
         )}
       </div>
+
+      <QuickTestDrawer
+        persona={selected ?? null}
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+      />
     </div>
   );
 }
