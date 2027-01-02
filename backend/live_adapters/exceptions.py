@@ -17,6 +17,10 @@ class WebhookSignatureError(LiveAdapterError):
     """Raised when an incoming webhook ``X-Hub-Signature-256`` header is invalid."""
 
 
+class MetaChannelOAuthError(LiveAdapterError):
+    """Raised when Meta channel OAuth, asset discovery, or webhook subscription fails."""
+
+
 class PlatformDeliveryError(LiveAdapterError):
     """Raised when delivering an outbound reply to a social platform fails."""
 

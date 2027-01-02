@@ -2,9 +2,9 @@
 
 This directory contains standalone, framework-agnostic integration packages:
 
-- `auth/`: OAuth 2.0 business logic for Google and Meta (Facebook).
+- `auth/`: OAuth 2.0 business logic for Google user sign-in (Meta user SSO was removed in PR #50).
 - `integrations/`: Async Telegram MTProto (`telethon`) service. *(Reddit has been permanently removed from Kifi; `integrations/reddit.py` remains temporarily until backend `app/` routes are removed.)*
-- `live_adapters/`: Live incoming/outbound connectors for Telegram Business Bot (primary), optional Telegram MTProto, Instagram, and Facebook Messenger.
+- `live_adapters/`: Live incoming/outbound connectors for Telegram Business Bot (primary), optional Telegram MTProto, Instagram, Facebook Messenger, and WhatsApp Business, including `meta_oauth.py` (channel connection OAuth, asset discovery, `subscribed_apps`) and `signed_request` data-deletion verification. *(Note: FastAPI `/channels` & `/webhooks/meta/data-deletion` HTTP routes and `SocialProvider` DB schema extensions belong to Backend/DB teammates. Live Meta public usage remains gated by Meta limitations: Business Verification was observed incomplete and `Publish` disabled [reason not established]; App Review, Advanced Access, and provider verification may apply to outside-business use [unverified; students not claimed categorically ineligible]. Pursuing Meta production approvals is intentionally deferred for this student project; see `BACKEND_ENGINEER_DOCS.md` Section 5.A.1 for local/dev Meta testing instructions.)*
 - `telegram_bot/`: Bidirectional Telegram Escalation Bot & 3-level auto-reply control commands (`aiogram` v3).
 - `rag_bridge/`: Async multiplexed WebSocket bridge (`websockets`) between FastAPI and the RAG inference server.
 
@@ -21,9 +21,9 @@ backend/
 ├── BACKEND_ENGINEER_DOCS.md  # FastAPI routes, lifespan, and error mapping
 ├── DB_ENGINEER_DOCS.md       # PostgreSQL schemas & credential encryption rules
 ├── RAG_ENGINEER_DOCS.md      # Pipeline adapters & /ws/inference server contract
-├── auth/                     # Google & Meta OAuth 2.0 clients
+├── auth/                     # Google OAuth 2.0 client
 ├── integrations/             # Telegram MTProto service (reddit.py pending app/ cleanup)
-├── live_adapters/            # Live connectors (TG Business Bot, MTProto, IG, Messenger)
+├── live_adapters/            # Live connectors (TG Business Bot, MTProto, IG, Messenger, WhatsApp)
 ├── telegram_bot/             # Escalation & 3-level auto-reply control bot
 ├── rag_bridge/               # Async WebSocket bridge to the RAG inference server
 ├── scripts/                  # Standalone interactive CLI verification scripts
@@ -60,11 +60,10 @@ Or from the repository root:
 uv run --project backend pytest -q backend/tests
 ```
 
-To interactively test Google or Meta OAuth login, Telegram MTProto, the Escalation Bot, or live adapters after filling in `backend/.env`:
+To interactively test Google OAuth login, Telegram MTProto, the Escalation Bot, or live adapters after filling in `backend/.env`:
 
 ```powershell
 uv run python -m scripts.verify_oauth google
-uv run python -m scripts.verify_oauth meta
 uv run python -m scripts.verify_integrations telegram
 uv run python -m scripts.verify_integrations telegram --session "<YOUR_STRING_SESSION>"
 uv run python -m scripts.verify_telegram_bot

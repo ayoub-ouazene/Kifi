@@ -79,7 +79,18 @@ class LiveAdaptersConfig:
         meta_messenger_verify_token: Optional override for Messenger GET challenge.
         meta_instagram_verify_token: Optional override for Instagram GET challenge.
         meta_whatsapp_verify_token: Optional override for WhatsApp GET challenge.
+        meta_app_id: Meta Business App ID for channel OAuth and asset APIs.
         meta_app_secret: Meta app secret used for ``X-Hub-Signature-256`` HMAC.
+        meta_channel_redirect_uri: Dedicated OAuth redirect URI for connecting
+            Meta messaging channels (must NEVER point to ``/webhooks/meta/*``).
+        meta_ig_app_id: Optional Instagram-specific App ID if standalone IG
+            Login uses a child app ID (falls back to ``META_APP_ID``).
+        meta_ig_app_secret: Optional Instagram-specific App Secret for standalone
+            IG Login (falls back to ``META_APP_SECRET``).
+        meta_ig_unified_login_config_id: Facebook Login for Business
+            ``config_id`` for Instagram Unified Login, when configured.
+        meta_whatsapp_embedded_signup_config_id: Facebook Login for Business
+            ``config_id`` for WhatsApp Embedded Signup, when configured.
         meta_graph_api_version: Graph API version prefix (default ``"v27.0"``).
         meta_ig_graph_base_url: Base URL for Instagram Login API (no trailing slash).
         meta_fb_graph_base_url: Base URL for Messenger / Page-linked IG Graph API.
@@ -151,7 +162,21 @@ class LiveAdaptersConfig:
     meta_whatsapp_verify_token: str | None = (
         os.getenv("META_WHATSAPP_VERIFY_TOKEN", "").strip() or None
     )
+    meta_app_id: str | None = os.getenv("META_APP_ID", "").strip() or None
     meta_app_secret: str | None = os.getenv("META_APP_SECRET", "").strip() or None
+    meta_channel_redirect_uri: str | None = (
+        os.getenv("META_CHANNEL_REDIRECT_URI", "").strip() or None
+    )
+    meta_ig_app_id: str | None = os.getenv("META_IG_APP_ID", "").strip() or None
+    meta_ig_app_secret: str | None = (
+        os.getenv("META_IG_APP_SECRET", "").strip() or None
+    )
+    meta_ig_unified_login_config_id: str | None = (
+        os.getenv("META_IG_UNIFIED_LOGIN_CONFIG_ID", "").strip() or None
+    )
+    meta_whatsapp_embedded_signup_config_id: str | None = (
+        os.getenv("META_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID", "").strip() or None
+    )
     meta_graph_api_version: str = (
         os.getenv("META_GRAPH_API_VERSION", "").strip()
         or DEFAULT_META_GRAPH_API_VERSION
@@ -214,6 +239,15 @@ class LiveAdaptersConfig:
             ("http://", "https://")
         ):
             raise ValueError("PUBLIC_BASE_URL must start with 'http://' or 'https://'")
+        if self.meta_channel_redirect_uri:
+            if not self.meta_channel_redirect_uri.startswith(("http://", "https://")):
+                raise ValueError(
+                    "META_CHANNEL_REDIRECT_URI must start with 'http://' or 'https://'"
+                )
+            if "/webhooks/meta/" in self.meta_channel_redirect_uri:
+                raise ValueError(
+                    "META_CHANNEL_REDIRECT_URI must never reuse /webhooks/meta/* endpoints"
+                )
         if self.live_debounce_seconds < 0:
             raise ValueError("LIVE_DEBOUNCE_SECONDS must be >= 0")
         if self.live_typing_delay_min_s < 0 or self.live_typing_delay_max_s < 0:

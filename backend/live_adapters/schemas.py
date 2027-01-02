@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 
 Platform = Literal["telegram", "instagram", "messenger", "whatsapp"]
 MetaWebhookPlatform = Literal["messenger", "instagram", "whatsapp"]
-MetaAuthMode = Literal["instagram_login", "facebook_page"]
+MetaAuthMode = Literal["instagram_login", "facebook_page", "unified_login"]
 OutgoingDeliveryStatus = Literal["sent", "partial", "window_expired", "failed"]
 
 
@@ -127,3 +127,55 @@ class ComplianceChecklistItem(BaseModel):
     title: str = Field(min_length=1)
     details: str = Field(min_length=1)
     required_for: list[str] = Field(min_length=1)
+
+
+class MetaOAuthTokenResult(BaseModel):
+    """Normalized OAuth access token returned by Meta channel connection flows."""
+
+    access_token: str = Field(min_length=1)
+    token_type: str = Field(default="bearer")
+    expires_in: int | None = Field(default=None)
+    granted_scopes: list[str] = Field(default_factory=list)
+    user_id: str | None = Field(default=None)
+
+
+class MetaChannelAsset(BaseModel):
+    """Discovered Messenger Page, Instagram account, or WhatsApp phone number."""
+
+    platform: MetaWebhookPlatform
+    account_id: str = Field(min_length=1)
+    display_name: str = Field(min_length=1)
+    access_token: str = Field(min_length=1)
+    auth_mode: MetaAuthMode | None = Field(default=None)
+    linked_page_id: str | None = Field(default=None)
+    waba_id: str | None = Field(default=None)
+    display_phone_number: str | None = Field(default=None)
+    username: str | None = Field(default=None)
+    granted_scopes: list[str] = Field(default_factory=list)
+    expires_in: int | None = Field(default=None)
+    raw_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class MetaSubscriptionResult(BaseModel):
+    """Outcome of subscribing a Meta Page, IG account, or WABA to app webhooks."""
+
+    platform: MetaWebhookPlatform
+    account_id: str = Field(min_length=1)
+    subscribed: bool
+    subscribed_fields: list[str] = Field(default_factory=list)
+
+
+class MetaSignedRequestPayload(BaseModel):
+    """Verified payload decoded from Meta's HMAC-SHA256 ``signed_request``."""
+
+    algorithm: str = Field(min_length=1)
+    user_id: str = Field(min_length=1)
+    issued_at: int | None = Field(default=None)
+    raw_payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class MetaDataDeletionResponse(BaseModel):
+    """Response JSON required by Meta's Data Deletion Request Callback spec."""
+
+    url: str = Field(min_length=1)
+    confirmation_code: str = Field(min_length=1)

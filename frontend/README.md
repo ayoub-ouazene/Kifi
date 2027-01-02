@@ -40,11 +40,11 @@ npm run build
 frontend/src/
 ├── app/
 │   ├── page.tsx                       # Editorial Landing Page (burst simulator, channels, DZD pricing, FAQ)
-│   ├── login/page.tsx                 # Email + Google + Meta OAuth sign-in
-│   ├── signup/page.tsx                # Email + password registration
+│   ├── login/page.tsx                 # Email + Google OAuth sign-in
+│   ├── signup/page.tsx                # Email + Google registration
 │   ├── auth/
 │   │   ├── complete/page.tsx          # OAuth callback completion (/me verification)
-│   │   └── [provider]/callback/route.ts # Forwards Google/Meta callbacks preserving state cookies
+│   │   └── [provider]/callback/route.ts # Forwards Google OAuth callback preserving state cookies
 │   ├── privacy/page.tsx               # Public Privacy Policy (pending legal review)
 │   ├── terms/page.tsx                 # Public Terms of Service (pending legal review)
 │   ├── data-deletion/page.tsx         # Public Data Deletion + Meta callback JSON spec
@@ -88,12 +88,12 @@ frontend/src/
 | Area | Route(s) | Status in Backend |
 | :--- | :--- | :--- |
 | Health | `GET /health` | Live |
-| Auth & OAuth | `POST /register`, `/login`, `/logout`, `GET /me`, `/auth/google/login`, `/auth/meta/login` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
+| Auth & OAuth | `POST /register`, `/login`, `/logout`, `GET /me`, `/auth/google/login` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live *(Meta user SSO removed in PR #50)* |
 | Personas & Rules | `POST/GET /personas`, `GET/PATCH/DELETE /personas/{id}`, `/personas/{id}/rules` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
-| Ingestion & Warehouse | `POST /api/v1/integrations/zip/upload` (`202` + `GET /jobs/{id}`), `GET /conversations`, `PATCH /conversations/selection`, `POST /rag/index` (`202` + `GET /jobs/{id}`) | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
+| Ingestion & Warehouse | `POST /api/v1/integrations/zip/upload` & `/zip/upload-url` (via `/api/blob/zip-upload` + `zip-handoff`, `202` + `GET /jobs/{id}`), `GET /conversations`, `PATCH /conversations/selection`, `POST /rag/index` (`202` + `GET /jobs/{id}`) | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
 | Developer API | `POST /api/v1/agents/{persona_id}/generate-reply` | Wired in Frontend (`NEXT_PUBLIC_USE_MOCKS=false`) + Live |
-| Onboarding Specs | `GET /api/v1/integrations/onboarding-specs` | **To wire** (mirrored in `onboarding.ts`) |
-| Channels | `GET /channels`, connect/disconnect actions | **To wire** |
+| Onboarding Specs | `GET /api/v1/integrations/onboarding-specs` | **To wire** (mirrored in `onboarding.ts`; note Meta IG Unified Login needs alignment/verification) |
+| Channels | `GET /channels`, connect/disconnect actions & Meta channel OAuth (e.g., Unified Login `config_id` flow if used, separate `redirect_uri`) | **To wire & verify** *(Workspace/Channels require auth; no Meta channel OAuth or Page/IG/WA authorization live yet. Meta Business Verification was observed incomplete and `Publish` disabled [reason not established], App Review/Advanced Access/provider verification may apply to outside-business use [unverified; students not claimed ineligible], and Meta production approvals are intentionally deferred for this student project — recorded as Meta limitations)* |
 | Auto-Reply Controls | `GET /controls`, `PATCH /controls/global`, `/controls/platform/{p}`, `/controls/contact` | **To wire** (`resolve_effective_status()` mirrored in `client.ts`) |
 | Escalations | `GET /escalations`, `POST /escalations/{id}/action`, `/auto-reply-decision` | **To wire** |
 | Group Digests | `GET /digests`, `POST /digests/summarize` | **To wire** |

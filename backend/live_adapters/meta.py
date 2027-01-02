@@ -1,10 +1,14 @@
 """Meta (Messenger, Instagram, WhatsApp) webhook verification, parsing, and Graph sender."""
 
 import asyncio
+import base64
+import binascii
 import hashlib
 import hmac
+import json
 import logging
 import random
+import secrets
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -19,7 +23,13 @@ from .exceptions import (
     WebhookVerificationError,
 )
 from .interfaces import AccountResolver
-from .schemas import IncomingMessageEvent, MetaWebhookPlatform, OutgoingReplyResult
+from .schemas import (
+    IncomingMessageEvent,
+    MetaDataDeletionResponse,
+    MetaSignedRequestPayload,
+    MetaWebhookPlatform,
+    OutgoingReplyResult,
+)
 from .whatsapp import parse_whatsapp_webhook_payload
 
 logger = logging.getLogger(__name__)
@@ -183,6 +193,103 @@ def verify_webhook_signature(
     ).hexdigest()
     if not hmac.compare_digest(provided_hex, expected_hex):
         raise WebhookSignatureError("Webhook HMAC-SHA256 signature mismatch")
+
+
+def _decode_base64url(segment: str) -> bytes:
+    """Decode an unpadded base64url segment cleanly."""
+    padded = segment + "=" * (-len(segment) % 4)
+    try:
+        return base64.urlsafe_b64decode(padded.encode("ascii"))
+    except (ValueError, binascii.Error) as exc:
+        raise WebhookSignatureError("Malformed base64url encoding in signed_request") from exc
+
+
+def verify_and_parse_meta_signed_request(
+    signed_request: str | None,
+    app_secret: str,
+) -> MetaSignedRequestPayload:
+    """Verify and decode Meta's HMAC-SHA256 ``signed_request`` payload.
+
+    Used by the Meta Data Deletion Request Callback endpoint
+    (``POST /webhooks/meta/data-deletion``).
+
+    Args:
+        signed_request: Raw ``"<encoded_sig>.<encoded_payload>"`` string sent by Meta.
+        app_secret: Meta application secret (``META_APP_SECRET``).
+
+    Returns:
+        Validated :class:`MetaSignedRequestPayload`.
+
+    Raises:
+        WebhookSignatureError: When secret, signature, algorithm, JSON payload,
+            or ``user_id`` is missing or invalid.
+    """
+    if not app_secret or not app_secret.strip():
+        raise WebhookSignatureError("META_APP_SECRET is not configured on the server")
+    if not signed_request or "." not in signed_request:
+        raise WebhookSignatureError("Missing or malformed Meta signed_request")
+
+    encoded_sig, encoded_payload = signed_request.split(".", 1)
+    if not encoded_sig or not encoded_payload:
+        raise WebhookSignatureError("Malformed Meta signed_request segments")
+
+    decoded_sig = _decode_base64url(encoded_sig)
+    raw_json_bytes = _decode_base64url(encoded_payload)
+
+    expected_sig = hmac.new(
+        app_secret.strip().encode("utf-8"),
+        encoded_payload.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    if not hmac.compare_digest(decoded_sig, expected_sig):
+        raise WebhookSignatureError("Meta signed_request HMAC-SHA256 signature mismatch")
+
+    try:
+        data = json.loads(raw_json_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WebhookSignatureError("Meta signed_request payload is not valid JSON") from exc
+
+    if not isinstance(data, dict):
+        raise WebhookSignatureError("Meta signed_request payload must be a JSON object")
+
+    algorithm = str(data.get("algorithm") or "").strip()
+    if algorithm.upper() != "HMAC-SHA256":
+        raise WebhookSignatureError(
+            f"Unsupported Meta signed_request algorithm: {algorithm!r}"
+        )
+
+    user_id = str(data.get("user_id") or "").strip()
+    if not user_id:
+        raise WebhookSignatureError("Meta signed_request payload missing user_id")
+
+    raw_issued_at = data.get("issued_at")
+    issued_at = int(raw_issued_at) if isinstance(raw_issued_at, (int, float)) else None
+    return MetaSignedRequestPayload(
+        algorithm=algorithm,
+        user_id=user_id,
+        issued_at=issued_at,
+        raw_payload=data,
+    )
+
+
+def build_meta_data_deletion_response(
+    user_id: str,
+    status_url_base: str,
+    confirmation_code: str | None = None,
+) -> MetaDataDeletionResponse:
+    """Build Meta's required JSON payload for Data Deletion Request Callbacks."""
+    cleaned_user = user_id.strip()
+    if not cleaned_user:
+        raise ValueError("user_id must not be empty")
+    cleaned_base = status_url_base.strip()
+    if not cleaned_base:
+        raise ValueError("status_url_base must not be empty")
+    code = confirmation_code or f"kifi_del_{secrets.token_hex(6)}"
+    separator = "&" if "?" in cleaned_base else "?"
+    return MetaDataDeletionResponse(
+        url=f"{cleaned_base}{separator}code={code}",
+        confirmation_code=code,
+    )
 
 
 def _extract_attachments(raw_attachments: Any) -> list[dict[str, Any]]:
@@ -500,7 +607,13 @@ class MetaGraphSender:
         self._client = client
 
     async def _messages_url(self, workspace_id: str, account_id: str) -> str:
-        """Select ``graph.instagram.com`` or ``graph.facebook.com`` via auth mode."""
+        """Select ``graph.instagram.com`` or ``graph.facebook.com`` via auth mode.
+
+        Standalone ``instagram_login`` routes to ``META_IG_GRAPH_BASE_URL``
+        (``graph.instagram.com``), whereas both ``facebook_page`` and
+        ``unified_login`` route to ``META_FB_GRAPH_BASE_URL``
+        (``graph.facebook.com``).
+        """
         mode = "instagram_login" if self.platform == "instagram" else "facebook_page"
         resolver_fn = getattr(self._account_resolver, "get_meta_auth_mode", None)
         if resolver_fn is not None:

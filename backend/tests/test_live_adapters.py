@@ -1,6 +1,7 @@
 """Unit and integration tests for backend/live_adapters (no Reddit)."""
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -8,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -28,9 +30,13 @@ from live_adapters import (
     InMemoryBusinessConnectionStore,
     InMemoryConversationHistoryProvider,
     InMemoryDeduplicationStore,
+    InMemoryMetaChannelConnectionStore,
     InMemoryTelegramChatIdProvider,
+    LiveAdaptersConfig,
     LiveMessagePipeline,
     MessagingWindowExpiredError,
+    MetaChannelOAuthClient,
+    MetaChannelOAuthError,
     MetaGraphSender,
     OutboundSenderRegistry,
     OutgoingReplyResult,
@@ -44,6 +50,7 @@ from live_adapters import (
     WebhookSignatureError,
     WebhookVerificationError,
     WhatsAppCloudSender,
+    build_meta_data_deletion_response,
     build_whatsapp_recipient_field,
     is_bsuid,
     list_onboarding_specs,
@@ -55,6 +62,7 @@ from live_adapters import (
     split_telegram_text,
     split_utf8_bytes,
     split_whatsapp_text,
+    verify_and_parse_meta_signed_request,
     verify_meta_webhook_challenge,
     verify_webhook_challenge,
     verify_webhook_signature,
@@ -1449,3 +1457,355 @@ def test_verify_telegram_business_e2e_imports_and_filters():
         message=None,
     )
     assert "[INBOUND]" in summarize_update(fake_upd)  # type: ignore[arg-type]
+
+
+def _make_signed_request(payload: dict, secret: str) -> str:
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    encoded_payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(
+        secret.encode("utf-8"),
+        encoded_payload.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    encoded_sig = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"{encoded_sig}.{encoded_payload}"
+
+
+def test_meta_signed_request_verification_and_data_deletion_response():
+    secret = "meta-secret-123"
+    sr = _make_signed_request(
+        {
+            "algorithm": "HMAC-SHA256",
+            "issued_at": 1767360000,
+            "user_id": "fb-user-999",
+        },
+        secret,
+    )
+    parsed = verify_and_parse_meta_signed_request(sr, secret)
+    assert parsed.user_id == "fb-user-999"
+    assert parsed.algorithm == "HMAC-SHA256"
+    assert parsed.issued_at == 1767360000
+
+    with pytest.raises(WebhookSignatureError):
+        verify_and_parse_meta_signed_request(sr, "wrong-secret")
+    with pytest.raises(WebhookSignatureError):
+        verify_and_parse_meta_signed_request("not-dotted", secret)
+    with pytest.raises(WebhookSignatureError):
+        verify_and_parse_meta_signed_request(
+            _make_signed_request({"algorithm": "SHA1", "user_id": "u1"}, secret),
+            secret,
+        )
+    with pytest.raises(WebhookSignatureError):
+        verify_and_parse_meta_signed_request(
+            _make_signed_request({"algorithm": "HMAC-SHA256"}, secret),
+            secret,
+        )
+
+    del_resp = build_meta_data_deletion_response(
+        "fb-user-999",
+        "https://kifi-dz.vercel.app/data-deletion",
+        confirmation_code="kifi_del_abc123",
+    )
+    assert del_resp.url == "https://kifi-dz.vercel.app/data-deletion?code=kifi_del_abc123"
+    assert del_resp.confirmation_code == "kifi_del_abc123"
+
+
+def test_meta_channel_oauth_urls_and_webhook_redirect_guard():
+    # LiveAdaptersConfig blocks /webhooks/meta/* as META_CHANNEL_REDIRECT_URI.
+    with pytest.raises(ValueError, match="never reuse /webhooks/meta"):
+        LiveAdaptersConfig(
+            meta_channel_redirect_uri="https://kifi-backend.vercel.app/webhooks/meta/instagram"
+        )
+
+    bad_client = MetaChannelOAuthClient(
+        app_id="app-1",
+        app_secret="sec-1",
+        redirect_uri="https://kifi-backend.vercel.app/webhooks/meta/messenger",
+    )
+    with pytest.raises(MetaChannelOAuthError, match="never reuse"):
+        bad_client.get_authorize_url("messenger", state="csrf-1")
+
+    client = MetaChannelOAuthClient(
+        app_id="app-1",
+        app_secret="sec-1",
+        redirect_uri="https://kifi-dz.vercel.app/channels/meta/callback",
+        graph_api_version="v27.0",
+        ig_unified_login_config_id="cfg-unified-42",
+        whatsapp_embedded_signup_config_id="cfg-wa-99",
+    )
+
+    # Messenger Page Login
+    msgr_url = urlparse(client.get_authorize_url("messenger", state="st-1"))
+    msgr_q = parse_qs(msgr_url.query)
+    assert msgr_url.path == "/v27.0/dialog/oauth"
+    assert "pages_messaging" in msgr_q["scope"][0]
+
+    # Instagram Unified Login defaults to config_id + override_default_response_type=true
+    ig_unified = urlparse(client.get_authorize_url("instagram", state="st-2"))
+    ig_uq = parse_qs(ig_unified.query)
+    assert ig_uq["config_id"] == ["cfg-unified-42"]
+    assert ig_uq["override_default_response_type"] == ["true"]
+
+    # Standalone Instagram Login still works explicitly
+    ig_standalone = urlparse(
+        client.get_authorize_url("instagram", state="st-3", auth_mode="instagram_login")
+    )
+    assert ig_standalone.netloc == "www.instagram.com"
+    assert "instagram_business_manage_messages" in parse_qs(ig_standalone.query)["scope"][0]
+
+    # WhatsApp uses Embedded Signup config_id when configured, or scopes when omitted
+    wa_url = urlparse(client.get_authorize_url("whatsapp", state="st-4"))
+    assert parse_qs(wa_url.query)["config_id"] == ["cfg-wa-99"]
+
+    no_cfg_client = MetaChannelOAuthClient(
+        app_id="app-1",
+        app_secret="sec-1",
+        redirect_uri="https://kifi-dz.vercel.app/channels/meta/callback",
+    )
+    with pytest.raises(MetaChannelOAuthError, match="config_id"):
+        no_cfg_client.get_authorize_url("instagram", state="st-5", auth_mode="unified_login")
+
+
+@pytest.mark.asyncio
+async def test_meta_channel_oauth_exchange_discovery_subscribe_and_unified_send():
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        calls.append((request.method, url))
+        parsed = urlparse(url)
+        qs = parse_qs(parsed.query)
+
+        # 1. Facebook / Unified / WA OAuth code -> token & long-lived upgrade
+        if parsed.netloc == "graph.facebook.com" and parsed.path == "/v27.0/oauth/access_token":
+            if qs.get("grant_type") == ["fb_exchange_token"]:
+                return httpx.Response(
+                    200,
+                    json={"access_token": "long-lived-fb-tok", "expires_in": 5184000},
+                )
+            if qs.get("code") == ["suat-code"]:
+                # System-user token has no expiry -> should NOT call fb_exchange_token
+                return httpx.Response(
+                    200,
+                    json={"access_token": "suat-nonexpiring-tok"},
+                )
+            if qs.get("code") == ["bad-code"]:
+                return httpx.Response(
+                    400, json={"error": {"code": 100, "message": "Invalid OAuth code"}}
+                )
+            return httpx.Response(
+                200,
+                json={"access_token": "short-fb-tok", "expires_in": 3600},
+            )
+
+        # 2. Standalone Instagram Login POST code exchange + GET ig_exchange_token
+        if parsed.netloc == "api.instagram.com" and parsed.path == "/oauth/access_token":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "short-ig-tok",
+                    "user_id": 1784140011,
+                    "permissions": ["instagram_business_manage_messages"],
+                },
+            )
+        if parsed.netloc == "graph.instagram.com" and parsed.path == "/access_token":
+            return httpx.Response(
+                200,
+                json={"access_token": "long-ig-tok", "expires_in": 5184000},
+            )
+
+        # 3. /me/accounts (Pages + optional linked IG)
+        if parsed.path == "/v27.0/me/accounts":
+            if qs.get("access_token") == ["pageless-unified-tok"]:
+                return httpx.Response(200, json={"data": []})
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "page-101",
+                            "name": "Kifi Store DZ",
+                            "access_token": "page-tok-101",
+                            "tasks": ["MESSAGING", "MANAGE"],
+                            "instagram_business_account": {
+                                "id": "ig-biz-202",
+                                "username": "kifi.store",
+                                "name": "Kifi IG",
+                            },
+                        }
+                    ]
+                },
+            )
+
+        # 4. Page-less Unified Login fallback (/me/instagram_accounts)
+        if parsed.path == "/v27.0/me/instagram_accounts":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "ig-direct-303", "username": "direct.ig", "name": "Direct IG"}
+                    ]
+                },
+            )
+
+        # 5. Standalone IG /me
+        if parsed.netloc == "graph.instagram.com" and parsed.path == "/v27.0/me":
+            return httpx.Response(
+                200,
+                json={"user_id": "ig-solo-404", "username": "solo.ig", "account_type": "BUSINESS"},
+            )
+
+        # 6. WhatsApp /me/businesses + /{waba_id}/phone_numbers
+        if parsed.path == "/v27.0/me/businesses":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "biz-1",
+                            "owned_whatsapp_business_accounts": {
+                                "data": [{"id": "waba-77", "name": "Kifi WABA"}]
+                            },
+                        }
+                    ]
+                },
+            )
+        if parsed.path == "/v27.0/waba-77/phone_numbers":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "pn-555",
+                            "display_phone_number": "+213 555 12 34 56",
+                            "verified_name": "Kifi Shop",
+                            "quality_rating": "GREEN",
+                        }
+                    ]
+                },
+            )
+
+        # 7. subscribed_apps + permissions
+        if parsed.path.endswith("/subscribed_apps") and request.method == "POST":
+            return httpx.Response(200, json={"success": True})
+        if parsed.path == "/v27.0/me/permissions":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"permission": "pages_messaging", "status": "granted"},
+                        {"permission": "ads_management", "status": "declined"},
+                    ]
+                },
+            )
+        return httpx.Response(404, json={"error": {"message": f"Unhandled {url}"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        oauth = MetaChannelOAuthClient(
+            app_id="app-1",
+            app_secret="sec-1",
+            redirect_uri="https://kifi-dz.vercel.app/channels/meta/callback",
+            ig_unified_login_config_id="cfg-1",
+            client=http,
+        )
+
+        # Token exchanges
+        fb_tok = await oauth.exchange_code("short-code", platform="messenger")
+        assert fb_tok.access_token == "long-lived-fb-tok"
+        assert fb_tok.expires_in == 5184000
+
+        suat_tok = await oauth.exchange_code(
+            "suat-code", platform="instagram", auth_mode="unified_login"
+        )
+        assert suat_tok.access_token == "suat-nonexpiring-tok"
+        assert suat_tok.expires_in is None
+
+        ig_tok = await oauth.exchange_code(
+            "ig-code", platform="instagram", auth_mode="instagram_login"
+        )
+        assert ig_tok.access_token == "long-ig-tok"
+        assert ig_tok.user_id == "1784140011"
+
+        with pytest.raises(MetaChannelOAuthError, match="Invalid OAuth code"):
+            await oauth.exchange_code("bad-code", platform="messenger")
+
+        # Asset discovery across Messenger, IG (Unified Page-linked, Unified Page-less, Standalone), WhatsApp
+        pages = await oauth.discover_messenger_pages(fb_tok.access_token)
+        assert len(pages) == 1
+        assert pages[0].account_id == "page-101"
+        assert pages[0].access_token == "page-tok-101"
+
+        ig_linked = await oauth.discover_instagram_assets(
+            fb_tok.access_token, auth_mode="unified_login"
+        )
+        assert len(ig_linked) == 1 and ig_linked[0].account_id == "ig-biz-202"
+        assert ig_linked[0].auth_mode == "unified_login"
+
+        ig_pageless = await oauth.discover_instagram_assets(
+            "pageless-unified-tok", auth_mode="unified_login"
+        )
+        assert len(ig_pageless) == 1 and ig_pageless[0].account_id == "ig-direct-303"
+
+        ig_solo = await oauth.discover_instagram_assets(
+            ig_tok.access_token, auth_mode="instagram_login"
+        )
+        assert len(ig_solo) == 1 and ig_solo[0].account_id == "ig-solo-404"
+
+        wa_assets = await oauth.discover_whatsapp_assets(fb_tok.access_token)
+        assert len(wa_assets) == 1 and wa_assets[0].account_id == "pn-555"
+        assert wa_assets[0].waba_id == "waba-77"
+
+        # App webhook subscriptions + permission check
+        sub_pg = await oauth.subscribe_app("messenger", "page-101", "page-tok-101")
+        assert sub_pg.subscribed is True
+        assert sub_pg.subscribed_fields == ["messages", "messaging_handovers"]
+
+        sub_ig = await oauth.subscribe_app(
+            "instagram", "ig-biz-202", suat_tok.access_token, auth_mode="unified_login"
+        )
+        assert sub_ig.subscribed is True
+
+        sub_wa = await oauth.subscribe_app("whatsapp", "waba-77", fb_tok.access_token)
+        assert sub_wa.subscribed is True
+
+        assert await oauth.inspect_granted_permissions(fb_tok.access_token) == [
+            "pages_messaging"
+        ]
+
+    # Store contract + unified_login outbound routing
+    conn_store = InMemoryMetaChannelConnectionStore()
+    await conn_store.save_channel_asset("ws-1", "persona-1", ig_linked[0])
+    listed = await conn_store.list_channel_assets("ws-1", platform="instagram")
+    assert len(listed) == 1 and listed[0].account_id == "ig-biz-202"
+    assert await conn_store.remove_channel_asset("ws-1", "instagram", "ig-biz-202") is True
+    assert await conn_store.list_channel_assets("ws-1") == []
+
+    resolver = InMemoryAccountResolver()
+    resolver.register_account(
+        platform="instagram",
+        account_id="ig-biz-202",
+        workspace_id="ws-1",
+        persona_id="persona-1",
+        outbound_token="tok-unified",
+        meta_auth_mode="unified_login",
+    )
+    sent_urls: list[str] = []
+
+    def send_handler(request: httpx.Request) -> httpx.Response:
+        sent_urls.append(str(request.url))
+        return httpx.Response(200, json={"message_id": "m-unified-1"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send_handler)) as send_http:
+        sender = MetaGraphSender(
+            platform="instagram",
+            account_resolver=resolver,
+            graph_api_version="v27.0",
+            typing_delay_min_s=0.0,
+            typing_delay_max_s=0.0,
+            client=send_http,
+        )
+        res = await sender.send_reply_parts("ws-1", "ig-biz-202", "u-1", ["Salam khoya!"])
+    assert res.status == "sent"
+    assert all(
+        u == "https://graph.facebook.com/v27.0/ig-biz-202/messages" for u in sent_urls
+    )
