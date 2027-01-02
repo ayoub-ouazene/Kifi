@@ -72,6 +72,8 @@ class Settings:
         llm_api_key: API key for the LLM provider.
         llm_model: Default chat completion model name.
         llm_timeout_seconds: HTTP timeout for LLM requests in seconds.
+        blob_read_write_token: Optional Vercel Blob read-write token for
+            temporary large-ZIP uploads.
     """
 
     database_url: str
@@ -95,6 +97,7 @@ class Settings:
     llm_api_key: str
     llm_model: str
     llm_timeout_seconds: float
+    blob_read_write_token: str = ""
 
 
 def get_settings() -> Settings:
@@ -149,6 +152,7 @@ def get_settings() -> Settings:
         llm_api_key=os.getenv("LLM_API_KEY", "").strip(),
         llm_model=os.getenv("LLM_MODEL", "gpt-4o-mini").strip(),
         llm_timeout_seconds=_parse_float(os.getenv("LLM_TIMEOUT_SECONDS"), 30.0),
+        blob_read_write_token=os.getenv("BLOB_READ_WRITE_TOKEN", "").strip(),
     )
 
 

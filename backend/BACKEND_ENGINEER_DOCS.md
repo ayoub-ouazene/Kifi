@@ -1,6 +1,6 @@
 # Backend Engineer Integration Guide (Chouaib)
 
-> **⚠️ PERMANENT CHANGE — REDDIT REMOVED:** Reddit has been permanently dropped from Kifi (API requests closed, no inbox webhook support). Active platforms are strictly **`telegram`**, **`instagram`**, and **`messenger`**.
+> **⚠️ PERMANENT CHANGE — REDDIT REMOVED:** Reddit has been permanently dropped from Kifi (API requests closed, no inbox webhook support). Active platforms are strictly **`telegram`**, **`instagram`**, **`messenger`**, and **`whatsapp`**.
 >
 > **Backend/Frontend cleanup list (safe to remove together in one PR):**
 > - `backend/app/routers/integrations.py` (55 matches: `/reddit/login`, `/reddit/callback`, `/reddit/ingest`, `_reddit_state_key`, Reddit exception handlers)
@@ -582,9 +582,11 @@ live_pipeline = LiveMessagePipeline(
 
 Inside `TelegramEscalationBot`'s `on_escalation_action(result)` callback, load the persisted `EscalationContext` for `result.escalation_id` and delegate directly to `live_pipeline.handle_escalation_action(result, context)` so human-approved replies reuse the exact same `OutboundSenderRegistry` (including `typing_on`, pacing, Instagram 1,000-byte UTF-8 splitting, and 24-hour window classification).
 
-### E. Frontend Onboarding Specs Endpoint (`backend/live_adapters/onboarding.py`)
+### E. Frontend Onboarding Specs & Cloud Blob ZIP Endpoint
 
-Expose `list_onboarding_specs()` (e.g., `GET /api/v1/integrations/onboarding-specs`) so the frontend Connect Channel UI reads one structured source of truth (`platform`, `mode`, `display_name`, `recommended`, `account_requirement`, `setup_steps`, `known_limits`, `note_for_launch`). `list_pre_launch_checklist()` exposes structured compliance items if needed by an admin screen.
+- Expose `list_onboarding_specs()` (e.g., `GET /api/v1/integrations/onboarding-specs`) so the frontend Connect Channel UI reads one structured source of truth (`platform`, `mode`, `display_name`, `recommended`, `account_requirement`, `setup_steps`, `known_limits`, `note_for_launch`). `list_pre_launch_checklist()` exposes structured compliance items if needed by an admin screen.
+- **Webhook Routes & Async DB Runtime (`app/routers/webhooks.py`, `app/services/webhook_runtime.py`):** `GET/POST /webhooks/meta/{messenger,instagram,whatsapp}` and `POST /webhooks/telegram/{escalation,business}` are now wired in `app/main.py` using SQLAlchemy-backed `DbAutoReplyControlStore`, `DbEscalationStateStore`, `DbBusinessConnectionStore`, `DbTelegramUpdateDedupStore`, `DbWebhookDeduplicationStore`, `DbAccountResolver`, `DbConversationHistoryProvider`, `DbTelegramChatIdProvider`, and `DbTelegramLinkHandler`. Hosted `REDIS_URL` remains recommended in serverless deployments for cross-invocation OTP/FSM/debouncer persistence.
+- **Vercel Blob Large ZIP Upload (`POST /api/v1/integrations/zip/upload-url`):** Accepts `ZipBlobUploadRequest` (`persona_id`, `owner_name`, `blob_url`, optional `delete_url`), validates `https://*.blob.vercel-storage.com` against SSRF, streams up to `100 MB` (`MAX_ZIP_UPLOAD_BYTES`), deletes the temporary private blob immediately inside `finally:`, and enqueues the same `zip_upload` `IndexingJob` as `POST /api/v1/integrations/zip/upload`.
 
 > *For business rules, console setup, legal/App Review, secret rotation, and launch cutover steps, see `PRODUCTION_LAUNCH_GUIDE.md`.*
 
@@ -619,3 +621,4 @@ Expose `list_onboarding_specs()` (e.g., `GET /api/v1/integrations/onboarding-spe
 | `TELEGRAM_DELETE_WEBHOOK_ON_SHUTDOWN` | `telegram_bot` / `live_adapters` | Delete webhook during `close()` (keep `false` in prod) |
 | `RAG_WS_URL` | `rag_bridge` | RAG WebSocket URL (default `ws://localhost:8001/ws/inference`) |
 | `RAG_WS_API_KEY` | `rag_bridge` | Shared bearer token for `/ws/inference` handshake |
+| `BLOB_READ_WRITE_TOKEN` | `app` / `frontend` | Optional private Vercel Blob token for `> 4 MB` ZIP uploads (required on `kifi-dz`; optional on `kifi-backend` when presigned `delete_url` is supplied) |

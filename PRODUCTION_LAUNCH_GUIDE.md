@@ -2,7 +2,7 @@
 
 > Independent operational checklist for **Ayoub** (project owner / ops / business). Technical FastAPI, SQL, and WebSocket wiring contracts live separately in `backend/BACKEND_ENGINEER_DOCS.md`, `backend/DB_ENGINEER_DOCS.md`, and `backend/RAG_ENGINEER_DOCS.md`.
 >
-> Replace `<YOUR_PROD_DOMAIN>` with your real production HTTPS API domain. Never commit real tokens or secrets to Git.
+> Production API / Webhook Domain: `https://kifi-backend.vercel.app` · Frontend Web App: `https://kifi-dz.vercel.app`. Never commit real tokens or secrets to Git.
 
 ---
 
@@ -10,14 +10,15 @@
 
 | Area | Local / Dev | Production | Owner |
 | --- | --- | --- | --- |
-| Telegram transport (`TELEGRAM_TRANSPORT`) | `polling` (CLI scripts only) | `webhook` (both bots) | `Ayoub` / `Needs Backend` |
-| Webhook base URL (`PUBLIC_BASE_URL`) | `ngrok` HTTPS tunnel | `https://<YOUR_PROD_DOMAIN>` | `Ayoub` |
-| `TELEGRAM_DELETE_WEBHOOK_ON_SHUTDOWN` | `false` | **`false`** (never delete on deploy/restart) | `Needs Backend` |
-| `TELEGRAM_DROP_PENDING_UPDATES` | `false` | **`false`** (avoid losing queued messages) | `Needs Backend` |
-| Member 3 stores (`InMemory*`) | In-memory defaults | PostgreSQL / Redis (FSM, refs, locks, dedup, debouncer) | `Needs Backend` |
-| Debug/console logging | Verbose `[STORE]` / `[INBOUND]` CLI scripts | Disable mock scripts; scrub raw DM text from logs | `Needs Backend` |
+| Telegram transport (`TELEGRAM_TRANSPORT`) | `polling` (CLI scripts only) | `webhook` (both bots, wired in `app/routers/webhooks.py`) | `Ayoub` |
+| Webhook base URL (`PUBLIC_BASE_URL`) | `ngrok` HTTPS tunnel | `https://kifi-backend.vercel.app` | `Ayoub` |
+| `TELEGRAM_DELETE_WEBHOOK_ON_SHUTDOWN` | `false` | **`false`** (never delete on deploy/restart) | `Ayoub` |
+| `TELEGRAM_DROP_PENDING_UPDATES` | `false` | **`false`** (avoid losing queued messages) | `Ayoub` |
+| Member 3 stores (`InMemory*` vs DB) | In-memory defaults | PostgreSQL stores in `app/services/webhook_runtime.py`; Redis recommended for FSM/debouncer on serverless | `Ayoub` / `Needs Backend` |
+| Large ZIP uploads (`> 4 MB`, max `100 MB`) | Direct multipart `/api/v1/integrations/zip/upload` | Private Vercel Blob (`BLOB_READ_WRITE_TOKEN` on `kifi-dz`) → `POST /api/v1/integrations/zip/upload-url` + immediate delete | `Ayoub` |
+| Debug/console logging | Verbose `[STORE]` / `[INBOUND]` CLI scripts | Disable mock scripts; scrub raw DM text from logs | `Ayoub` / `Needs Backend` |
 | Test credentials & billing | `WHATSAPP_TEST_*`, test roles, Chargily test keys | Live Meta System User tokens, live Chargily Pay V2 keys | `Ayoub` |
-| TLS / Cookies | `COOKIE_SECURE=false`, localhost URLs | `COOKIE_SECURE=true`, strict HTTPS-only URLs | `Needs Backend` |
+| TLS / Cookies | `COOKIE_SECURE=false`, localhost URLs | `COOKIE_SECURE=true`, strict HTTPS-only URLs | `Ayoub` / `Needs Backend` |
 
 ### Hosting Decision: Persistent Container vs. Serverless (e.g., Vercel)
 
@@ -72,13 +73,13 @@
 
 | Channel | Production URL | Config / Subscription Details | Owner |
 | --- | --- | --- | --- |
-| Telegram Escalation Bot | `POST https://<YOUR_PROD_DOMAIN>/webhooks/telegram/escalation` | `TELEGRAM_WEBHOOK_SECRET`, derived `allowed_updates` | `Ayoub` |
-| Telegram Auto-Reply Bot | `POST https://<YOUR_PROD_DOMAIN>/webhooks/telegram/business` | `TELEGRAM_BUSINESS_WEBHOOK_SECRET`, `BUSINESS_ALLOWED_UPDATES` | `Ayoub` |
-| Facebook Messenger | `GET/POST https://<YOUR_PROD_DOMAIN>/webhooks/meta/messenger` | `object == "page"`, `messages`, `messaging_handovers`, `v27.0`, **Include Values ON** | `Ayoub` |
-| Instagram | `GET/POST https://<YOUR_PROD_DOMAIN>/webhooks/meta/instagram` | `object == "instagram"`, `messages`, `v27.0`, **Include Values ON** | `Ayoub` |
-| WhatsApp Business | `GET/POST https://<YOUR_PROD_DOMAIN>/webhooks/meta/whatsapp` | `object == "whatsapp_business_account"`, `messages`, `v27.0`, **Include Values ON** | `Ayoub` |
-| Google OAuth Callback | `https://<YOUR_PROD_DOMAIN>/auth/google/callback` | Update in Google Cloud Console (`GOOGLE_REDIRECT_URI`) | `Ayoub` |
-| Meta OAuth Callback | `https://<YOUR_PROD_DOMAIN>/auth/meta/callback` | Update in Meta App Dashboard (`META_REDIRECT_URI`) | `Ayoub` |
+| Telegram Escalation Bot | `POST https://kifi-backend.vercel.app/webhooks/telegram/escalation` | `TELEGRAM_WEBHOOK_SECRET`, derived `allowed_updates` | `Ayoub` |
+| Telegram Auto-Reply Bot | `POST https://kifi-backend.vercel.app/webhooks/telegram/business` | `TELEGRAM_BUSINESS_WEBHOOK_SECRET`, `BUSINESS_ALLOWED_UPDATES` | `Ayoub` |
+| Facebook Messenger | `GET/POST https://kifi-backend.vercel.app/webhooks/meta/messenger` | `object == "page"`, `messages`, `messaging_handovers`, `v27.0`, **Include Values ON** | `Ayoub` |
+| Instagram | `GET/POST https://kifi-backend.vercel.app/webhooks/meta/instagram` | `object == "instagram"`, `messages`, `v27.0`, **Include Values ON** | `Ayoub` |
+| WhatsApp Business | `GET/POST https://kifi-backend.vercel.app/webhooks/meta/whatsapp` | `object == "whatsapp_business_account"`, `messages`, `v27.0`, **Include Values ON** | `Ayoub` |
+| Google OAuth Callback | `https://kifi-dz.vercel.app/auth/google/callback` | Google Cloud Console (`GOOGLE_REDIRECT_URI`, routed by frontend to backend) | `Ayoub` |
+| Meta OAuth Callback | `https://kifi-dz.vercel.app/auth/meta/callback` | Meta App Dashboard (`META_REDIRECT_URI`, routed by frontend to backend) | `Ayoub` |
 
 ### Meta App Dashboard → Settings → Basic & Review
 - [ ] **Privacy Policy URL:** live HTTPS plain HTML page with no login wall or cookie blocker (`Needs Legal` / `Ayoub`).
@@ -107,10 +108,10 @@
 
 ### Ordered Launch Sequence
 - [ ] **1.** Legal/policy URLs live over HTTPS (Privacy Policy, Terms, Data Deletion) (`Needs Legal` / `Ayoub`).
-- [ ] **2.** Production PostgreSQL, Redis, and secret manager values provisioned (`Needs Backend` / `Ayoub`).
-- [ ] **3.** Backend deployed with `TELEGRAM_TRANSPORT=webhook`, `TELEGRAM_DELETE_WEBHOOK_ON_SHUTDOWN=false`, `TELEGRAM_DROP_PENDING_UPDATES=false` (`Needs Backend`).
-- [ ] **4.** Update all 3 Meta webhook URLs and Google/Meta OAuth redirect URIs from `ngrok`/localhost to `https://<YOUR_PROD_DOMAIN>` (`Ayoub`).
-- [ ] **5.** Run `uv run python -m scripts.manage_telegram_webhooks --bot both set` from the production environment / deploy step (`Ayoub` / `Needs Backend`).
+- [ ] **2.** Production PostgreSQL (Neon), private Vercel Blob (`BLOB_READ_WRITE_TOKEN` on `kifi-dz`), hosted Redis (`REDIS_URL` recommended), and secret manager values provisioned (`Ayoub`).
+- [ ] **3.** Backend deployed on `https://kifi-backend.vercel.app` with `TELEGRAM_TRANSPORT=webhook`, `TELEGRAM_DELETE_WEBHOOK_ON_SHUTDOWN=false`, `TELEGRAM_DROP_PENDING_UPDATES=false` (`Ayoub`).
+- [ ] **4.** Configure all 3 Meta webhook URLs (`https://kifi-backend.vercel.app/webhooks/meta/{messenger,instagram,whatsapp}`) and OAuth redirect URIs (`https://kifi-dz.vercel.app/auth/{google,meta}/callback`) (`Ayoub`).
+- [ ] **5.** Run `uv run python -m scripts.manage_telegram_webhooks --bot both set` once the webhook backend deployment is live (`Ayoub`).
 - [ ] **6.** Run `uv run python -m scripts.manage_telegram_webhooks --bot both status` and verify non-empty `url`, `pending_update_count=0`, and `last_error_message=None` (`Ayoub`).
 - [ ] **7.** Smoke test **every active channel** (1 inbound DM + 1 auto-reply + 1 escalation `Take Over` / `Approve`): Telegram Auto-Reply + Escalation, Facebook Messenger, Instagram, and WhatsApp (`Ayoub`).
 
