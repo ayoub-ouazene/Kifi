@@ -4,11 +4,16 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
   CheckCircle2,
+  Edit3,
   Plus,
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,6 +35,8 @@ export default function PersonasPage() {
     deletePersona,
     addBehavioralRule,
     toggleBehavioralRule,
+    updateBehavioralRule,
+    reorderBehavioralRules,
     deleteBehavioralRule,
   } = useWorkspace();
   const { notify } = useToast();
@@ -43,10 +50,15 @@ export default function PersonasPage() {
   const [ruleType, setRuleType] = useState<BehavioralRuleType>("negative_constraint");
   const [ruleText, setRuleText] = useState("");
   const [ruleError, setRuleError] = useState<string | null>(null);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [editingRuleText, setEditingRuleText] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const selected =
     data.personas.find((p) => p.id === activePersonaId) ?? data.personas[0];
+  const orderedRules = selected
+    ? [...selected.behavioral_rules].sort((a, b) => a.priority - b.priority)
+    : [];
 
   async function handleCreatePersona(e: FormEvent) {
     e.preventDefault();
@@ -148,6 +160,54 @@ export default function PersonasPage() {
     } catch (err) {
       notify({
         title: "Could not delete rule",
+        description: err instanceof Error ? err.message : "Request failed",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handleSaveRuleEdit(personaId: string, ruleId: string) {
+    const cleaned = editingRuleText.trim();
+    if (cleaned.length < 3) {
+      notify({
+        title: "Rule text too short",
+        description: "Write at least 3 characters before saving.",
+        variant: "warning",
+      });
+      return;
+    }
+    try {
+      await updateBehavioralRule(personaId, ruleId, { content: cleaned });
+      setEditingRuleId(null);
+      notify({ title: "Rule updated", variant: "success" });
+    } catch (err) {
+      notify({
+        title: "Could not update rule",
+        description: err instanceof Error ? err.message : "Request failed",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handleMoveRule(
+    personaId: string,
+    index: number,
+    direction: -1 | 1,
+  ) {
+    const nextIdx = index + direction;
+    if (nextIdx < 0 || nextIdx >= orderedRules.length) return;
+    const swapped = [...orderedRules];
+    const [moved] = swapped.splice(index, 1);
+    if (!moved) return;
+    swapped.splice(nextIdx, 0, moved);
+    try {
+      await reorderBehavioralRules(
+        personaId,
+        swapped.map((r) => r.id),
+      );
+    } catch (err) {
+      notify({
+        title: "Could not reorder rules",
         description: err instanceof Error ? err.message : "Request failed",
         variant: "error",
       });
@@ -621,58 +681,123 @@ export default function PersonasPage() {
                 </p>
               )}
 
-              {selected.behavioral_rules.length === 0 ? (
+              {orderedRules.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-line-strong bg-paper px-4 py-6 text-center text-[13px] text-ink-muted">
                   No custom behavioral rules yet.
                 </p>
               ) : (
                 <ul className="space-y-2">
-                  {selected.behavioral_rules.map((rule) => (
-                    <li
-                      key={rule.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-paper px-3.5 py-2.5"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <Badge
-                          tone={
-                            rule.rule_type === "negative_constraint"
-                              ? "crimson"
-                              : "accent"
-                          }
-                        >
-                          {rule.rule_type === "negative_constraint"
-                            ? "Never do"
-                            : "Always do"}
-                        </Badge>
-                        <p
-                          dir="auto"
-                          className={cn(
-                            "text-[13px]",
-                            rule.is_active ? "text-ink" : "text-ink-subtle line-through",
+                  {orderedRules.map((rule, idx) => {
+                    const isEditing = editingRuleId === rule.id;
+                    return (
+                      <li
+                        key={rule.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-paper px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[10.5px] text-ink-subtle">
+                              #{idx + 1}
+                            </span>
+                            <Badge
+                              tone={
+                                rule.rule_type === "negative_constraint"
+                                  ? "crimson"
+                                  : "accent"
+                              }
+                            >
+                              {rule.rule_type === "negative_constraint"
+                                ? "Never do"
+                                : "Always do"}
+                            </Badge>
+                          </div>
+                          {isEditing ? (
+                            <div className="flex items-center gap-1.5 pt-1">
+                              <input
+                                value={editingRuleText}
+                                onChange={(e) => setEditingRuleText(e.target.value)}
+                                dir="auto"
+                                aria-label="Edit behavioral rule content"
+                                className="h-8 flex-1 rounded-lg border border-line-strong bg-surface px-2.5 text-[13px] focus:border-accent"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveRuleEdit(selected.id, rule.id)}
+                                className="rounded-lg bg-sage p-1.5 text-white hover:opacity-90 cursor-pointer"
+                                aria-label="Save rule"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingRuleId(null)}
+                                className="rounded-lg p-1.5 text-ink-subtle hover:bg-surface-2 cursor-pointer"
+                                aria-label="Cancel edit"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <p
+                              dir="auto"
+                              className={cn(
+                                "text-[13px]",
+                                rule.is_active ? "text-ink" : "text-ink-subtle line-through",
+                              )}
+                            >
+                              {rule.content}
+                            </p>
                           )}
-                        >
-                          {rule.content}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Switch
-                          checked={rule.is_active}
-                          onCheckedChange={() =>
-                            void handleToggleRule(selected.id, rule.id)
-                          }
-                          aria-label="Toggle behavioral rule"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteRule(selected.id, rule.id)}
-                          className="rounded-lg p-1.5 text-ink-subtle hover:bg-surface-2 hover:text-crimson cursor-pointer"
-                          aria-label="Delete rule"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </li>
-                  ))}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => void handleMoveRule(selected.id, idx, -1)}
+                            className="rounded-lg p-1 text-ink-subtle hover:bg-surface-2 hover:text-ink disabled:opacity-35 cursor-pointer"
+                            aria-label="Move rule higher priority"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === orderedRules.length - 1}
+                            onClick={() => void handleMoveRule(selected.id, idx, 1)}
+                            className="rounded-lg p-1 text-ink-subtle hover:bg-surface-2 hover:text-ink disabled:opacity-35 cursor-pointer"
+                            aria-label="Move rule lower priority"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingRuleId(rule.id);
+                              setEditingRuleText(rule.content);
+                            }}
+                            className="rounded-lg p-1.5 text-ink-subtle hover:bg-surface-2 hover:text-ink cursor-pointer"
+                            aria-label="Edit rule"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <Switch
+                            checked={rule.is_active}
+                            onCheckedChange={() =>
+                              void handleToggleRule(selected.id, rule.id)
+                            }
+                            aria-label="Toggle behavioral rule"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteRule(selected.id, rule.id)}
+                            className="rounded-lg p-1.5 text-ink-subtle hover:bg-surface-2 hover:text-crimson cursor-pointer"
+                            aria-label="Delete rule"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>

@@ -85,6 +85,15 @@ interface WorkspaceContextValue {
     content: string,
   ) => Promise<void>;
   toggleBehavioralRule: (personaId: string, ruleId: string) => Promise<void>;
+  updateBehavioralRule: (
+    personaId: string,
+    ruleId: string,
+    patch: Partial<Pick<BehavioralRule, "content" | "priority" | "is_active">>,
+  ) => Promise<void>;
+  reorderBehavioralRules: (
+    personaId: string,
+    orderedRuleIds: string[],
+  ) => Promise<void>;
   deleteBehavioralRule: (personaId: string, ruleId: string) => Promise<void>;
   toggleConversationSelected: (conversationId: string) => Promise<void>;
   uploadZipFile: (
@@ -618,6 +627,103 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [data.personas],
   );
 
+  const updateBehavioralRule = useCallback(
+    async (
+      personaId: string,
+      ruleId: string,
+      patch: Partial<Pick<BehavioralRule, "content" | "priority" | "is_active">>,
+    ) => {
+      if (!USE_MOCKS) {
+        const updated = await updateRuleApi(personaId, ruleId, patch);
+        setData((prev) => ({
+          ...prev,
+          personas: prev.personas.map((p) =>
+            p.id === personaId
+              ? {
+                  ...p,
+                  behavioral_rules: p.behavioral_rules
+                    .map((r) => (r.id === ruleId ? updated : r))
+                    .sort((a, b) => a.priority - b.priority),
+                }
+              : p,
+          ),
+        }));
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      setData((prev) => ({
+        ...prev,
+        personas: prev.personas.map((p) =>
+          p.id === personaId
+            ? {
+                ...p,
+                behavioral_rules: p.behavioral_rules
+                  .map((r) =>
+                    r.id === ruleId ? { ...r, ...patch, updated_at: nowIso } : r,
+                  )
+                  .sort((a, b) => a.priority - b.priority),
+              }
+            : p,
+        ),
+      }));
+    },
+    [],
+  );
+
+  const reorderBehavioralRules = useCallback(
+    async (personaId: string, orderedRuleIds: string[]) => {
+      const persona = data.personas.find((p) => p.id === personaId);
+      if (!persona) return;
+      const priorityById = new Map(orderedRuleIds.map((id, idx) => [id, idx]));
+
+      if (!USE_MOCKS) {
+        const changed = persona.behavioral_rules.filter(
+          (r) => priorityById.has(r.id) && priorityById.get(r.id) !== r.priority,
+        );
+        const updatedRows = await Promise.all(
+          changed.map((r) =>
+            updateRuleApi(personaId, r.id, {
+              priority: priorityById.get(r.id)!,
+            }),
+          ),
+        );
+        const updatedById = new Map(updatedRows.map((u) => [u.id, u]));
+        setData((prev) => ({
+          ...prev,
+          personas: prev.personas.map((p) =>
+            p.id === personaId
+              ? {
+                  ...p,
+                  behavioral_rules: p.behavioral_rules
+                    .map((r) => updatedById.get(r.id) ?? r)
+                    .sort((a, b) => a.priority - b.priority),
+                }
+              : p,
+          ),
+        }));
+        return;
+      }
+
+      setData((prev) => ({
+        ...prev,
+        personas: prev.personas.map((p) =>
+          p.id === personaId
+            ? {
+                ...p,
+                behavioral_rules: p.behavioral_rules
+                  .map((r) => ({
+                    ...r,
+                    priority: priorityById.get(r.id) ?? r.priority,
+                  }))
+                  .sort((a, b) => a.priority - b.priority),
+              }
+            : p,
+        ),
+      }));
+    },
+    [data.personas],
+  );
+
   const deleteBehavioralRule = useCallback(
     async (personaId: string, ruleId: string) => {
       if (!USE_MOCKS) {
@@ -997,6 +1103,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       deletePersona,
       addBehavioralRule,
       toggleBehavioralRule,
+      updateBehavioralRule,
+      reorderBehavioralRules,
       deleteBehavioralRule,
       toggleConversationSelected,
       uploadZipFile,
@@ -1028,6 +1136,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       deletePersona,
       addBehavioralRule,
       toggleBehavioralRule,
+      updateBehavioralRule,
+      reorderBehavioralRules,
       deleteBehavioralRule,
       toggleConversationSelected,
       uploadZipFile,
