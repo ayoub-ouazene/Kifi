@@ -19,11 +19,17 @@ from app.dependencies import (
 from app.schemas.auth import (
     LoginRequest,
     LogoutResponse,
+    OAuthExchangeRequest,
     RegisterRequest,
     TokenResponse,
     UserResponse,
 )
-from app.services.security import TokenValidationError, create_access_token
+from app.services.security import (
+    TokenValidationError,
+    create_access_token,
+    create_oauth_handoff_token,
+    decode_oauth_handoff_token,
+)
 from app.services.state_store import StateStore
 from app.services.token_blacklist import revoke_access_token
 from app.services.user_service import (
@@ -32,6 +38,7 @@ from app.services.user_service import (
     InvalidCredentialsError,
     UserAlreadyExistsError,
     authenticate_local_user,
+    get_user_by_id,
     register_local_user,
     upsert_oauth_user,
 )
@@ -159,6 +166,17 @@ async def _handle_google_callback(
             "Configured frontend redirect URL is not allow-listed",
         )
 
+    cookie_samesite = getattr(settings, "auth_cookie_samesite", "lax")
+    if settings.cookie_secure and cookie_samesite == "none":
+        try:
+            handoff_code = create_oauth_handoff_token(user.id, settings)
+        except ValueError:
+            return _oauth_error_response(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "JWT authentication is not configured",
+            )
+        destination = f"{destination}#code={handoff_code}"
+
     redirect = RedirectResponse(url=destination, status_code=status.HTTP_302_FOUND)
     redirect.delete_cookie(_OAUTH_STATE_COOKIE, path=_OAUTH_COOKIE_PATH)
     redirect.set_cookie(
@@ -167,7 +185,7 @@ async def _handle_google_callback(
         max_age=settings.jwt_expire_minutes * 60,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="lax",
+        samesite=cookie_samesite,
         path="/",
     )
     return redirect
@@ -272,9 +290,66 @@ async def logout(
         path="/",
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="lax",
+        samesite=getattr(settings, "auth_cookie_samesite", "lax"),
     )
     return LogoutResponse()
+
+
+@router.post("/auth/oauth/exchange", response_model=TokenResponse)
+async def exchange_oauth_handoff(
+    payload: OAuthExchangeRequest,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    state_store: Annotated[StateStore, Depends(get_state_store)],
+) -> TokenResponse:
+    """Exchange a short-lived cross-origin OAuth handoff token for a session JWT."""
+    try:
+        decoded = decode_oauth_handoff_token(payload.code, settings)
+    except TokenValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+    if decoded.jti:
+        replay_key = f"oauth_handoff_used:{decoded.jti}"
+        if await state_store.get_json(replay_key) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="OAuth exchange code has already been used",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        await state_store.set_json(replay_key, {"used": True}, ttl_seconds=120)
+
+    user = await get_user_by_id(session, decoded.user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is inactive",
+        )
+
+    access_token = create_access_token(user.id, settings)
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        max_age=settings.jwt_expire_minutes * 60,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=getattr(settings, "auth_cookie_samesite", "lax"),
+        path="/",
+    )
+    return TokenResponse(
+        access_token=access_token,
+        user=UserResponse.model_validate(user),
+    )
 
 
 @router.get("/me", response_model=UserResponse)

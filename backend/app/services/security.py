@@ -173,6 +173,88 @@ def decode_access_token_payload(token: str, settings: Settings) -> DecodedAccess
     )
 
 
+def create_oauth_handoff_token(
+    user_id: uuid.UUID | str,
+    settings: Settings,
+    expires_delta: timedelta | None = None,
+) -> str:
+    """Create a short-lived signed token exchanged once by the frontend after OAuth.
+
+    Args:
+        user_id: Internal UUID of the authenticated user.
+        settings: Application settings containing JWT secret and algorithm.
+        expires_delta: Optional custom handoff lifetime (defaults to 60 seconds).
+
+    Returns:
+        Encoded JWT string scoped strictly to ``type="oauth_handoff"``.
+
+    Raises:
+        ValueError: If ``JWT_SECRET_KEY`` is not configured.
+    """
+    if not settings.jwt_secret_key:
+        raise ValueError("JWT_SECRET_KEY must be configured in the environment")
+
+    now = datetime.now(UTC)
+    lifetime = expires_delta or timedelta(seconds=60)
+    payload = {
+        "sub": str(user_id),
+        "type": "oauth_handoff",
+        "jti": str(uuid.uuid4()),
+        "iat": now,
+        "exp": now + lifetime,
+    }
+    return jwt.encode(
+        payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm
+    )
+
+
+def decode_oauth_handoff_token(token: str, settings: Settings) -> DecodedAccessToken:
+    """Decode and validate a single-use OAuth handoff token.
+
+    Args:
+        token: Short-lived ``oauth_handoff`` token from ``POST /auth/oauth/exchange``.
+        settings: Application settings containing JWT secret and allowed algorithm.
+
+    Returns:
+        :class:`DecodedAccessToken` extracted from the handoff token.
+
+    Raises:
+        TokenValidationError: If missing/invalid/expired or wrong ``type``.
+    """
+    if not settings.jwt_secret_key:
+        raise TokenValidationError("JWT authentication is not configured")
+
+    try:
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+            options={"require": ["sub", "exp", "iat", "jti"]},
+        )
+    except jwt.PyJWTError as exc:
+        raise TokenValidationError("Invalid or expired OAuth exchange code") from exc
+
+    if payload.get("type") != "oauth_handoff":
+        raise TokenValidationError("Invalid token type")
+
+    try:
+        user_id = uuid.UUID(str(payload["sub"]))
+    except (KeyError, ValueError) as exc:
+        raise TokenValidationError("Invalid token subject") from exc
+
+    raw_jti = payload.get("jti")
+    jti = raw_jti if isinstance(raw_jti, str) and raw_jti.strip() else None
+    if jti is None:
+        raise TokenValidationError("Missing exchange token identifier")
+
+    return DecodedAccessToken(
+        user_id=user_id,
+        jti=jti,
+        issued_at=_claim_to_datetime(payload.get("iat"), "iat"),
+        expires_at=_claim_to_datetime(payload.get("exp"), "exp"),
+    )
+
+
 def decode_access_token(token: str, settings: Settings) -> uuid.UUID:
     """Decode and validate a JWT access token, returning the user's UUID.
 

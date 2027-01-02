@@ -3,6 +3,7 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -12,6 +13,8 @@ load_dotenv(_BACKEND_ENV)
 load_dotenv()
 
 _ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
+_ALLOWED_COOKIE_SAMESITES = {"lax", "strict", "none"}
+_LOCALHOST_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
@@ -33,6 +36,35 @@ def _parse_float(raw: str | None, default: float) -> float:
     if raw is None or not raw.strip():
         return default
     return float(raw.strip())
+
+
+def _resolve_auth_cookie_samesite(
+    *,
+    cookie_secure: bool,
+    frontend_url: str,
+    public_base_url: str,
+) -> Literal["lax", "strict", "none"]:
+    """Determine ``SameSite`` attribute for the auth cookie across local vs cross-site origins."""
+    explicit = os.getenv("AUTH_COOKIE_SAMESITE", "").strip().lower()
+    if explicit:
+        if explicit not in _ALLOWED_COOKIE_SAMESITES:
+            raise ValueError(f"Unsupported AUTH_COOKIE_SAMESITE: {explicit}")
+        if explicit == "none" and not cookie_secure:
+            raise ValueError("AUTH_COOKIE_SAMESITE='none' requires COOKIE_SECURE=true")
+        return explicit  # type: ignore[return-value]
+
+    if cookie_secure:
+        parsed_fe = urlparse(frontend_url)
+        fe_host = (parsed_fe.hostname or "").lower()
+        be_host = (urlparse(public_base_url).hostname or "").lower()
+        if (
+            parsed_fe.scheme == "https"
+            and fe_host
+            and fe_host not in _LOCALHOST_HOSTS
+            and (not be_host or fe_host != be_host)
+        ):
+            return "none"
+    return "lax"
 
 
 def _parse_csv(raw: str | None) -> tuple[str, ...]:
@@ -96,6 +128,7 @@ class Settings:
     llm_model: str
     llm_timeout_seconds: float
     blob_read_write_token: str = ""
+    auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
 
 def get_settings() -> Settings:
@@ -112,6 +145,8 @@ def get_settings() -> Settings:
         raise ValueError(f"Unsupported JWT_ALGORITHM: {jwt_algorithm}")
 
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").strip()
+    public_base_url = os.getenv("PUBLIC_BASE_URL", "").strip()
+    cookie_secure = _parse_bool(os.getenv("COOKIE_SECURE"), default=False)
     allowed = _parse_csv(os.getenv("ALLOWED_REDIRECT_URLS"))
     if not allowed:
         allowed = (frontend_url, "http://localhost:8000")
@@ -137,7 +172,12 @@ def get_settings() -> Settings:
         credentials_encryption_key=os.getenv("CREDENTIALS_ENCRYPTION_KEY", "").strip(),
         frontend_url=frontend_url,
         allowed_redirect_urls=allowed,
-        cookie_secure=_parse_bool(os.getenv("COOKIE_SECURE"), default=False),
+        cookie_secure=cookie_secure,
+        auth_cookie_samesite=_resolve_auth_cookie_samesite(
+            cookie_secure=cookie_secure,
+            frontend_url=frontend_url,
+            public_base_url=public_base_url,
+        ),
         google_client_id=os.getenv("GOOGLE_CLIENT_ID") or None,
         google_client_secret=os.getenv("GOOGLE_CLIENT_SECRET") or None,
         google_redirect_uri=os.getenv("GOOGLE_REDIRECT_URI") or None,

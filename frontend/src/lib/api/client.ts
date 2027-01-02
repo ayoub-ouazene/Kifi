@@ -316,6 +316,15 @@ export async function registerApi(
   return adaptUser(res.user);
 }
 
+export async function exchangeOAuthCodeApi(code: string): Promise<UserProfile> {
+  const res = await apiFetch<BackendTokenResponse>("/auth/oauth/exchange", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+  setAccessToken(res.access_token);
+  return adaptUser(res.user);
+}
+
 export async function logoutApi(): Promise<void> {
   try {
     await apiFetch<{ status: string }>("/logout", { method: "POST" });
