@@ -1,10 +1,15 @@
 """Social integration routes for Telegram, Reddit, ZIP upload, and data_warehouse."""
 
+import io
+import ipaddress
 import logging
 import uuid
+import zipfile
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
+from urllib.parse import parse_qs, urlparse
 
+import httpx
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -46,6 +51,7 @@ from app.schemas.integrations import (
     TelegramVerifyCodeRequest,
     TelegramVerifyResponse,
     WarehouseConversationsResponse,
+    ZipBlobUploadRequest,
 )
 from app.services import ingestion_bridge
 from app.services.indexing_queue import (
@@ -112,6 +118,8 @@ router = APIRouter(prefix="/api/v1/integrations", tags=["integrations"])
 _CHALLENGE_TTL_SECONDS = 600
 MAX_ZIP_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB raw ZIP upload cap
 _ZIP_READ_CHUNK_BYTES = 64 * 1024  # 64 KB streaming read chunks
+_BLOB_DELETE_ENDPOINT = "https://vercel.com/api/blob/delete"
+_BLOB_HOST_SUFFIX = ".blob.vercel-storage.com"
 
 
 def _tg_challenge_key(user_id: uuid.UUID, challenge_id: str) -> str:
@@ -758,6 +766,247 @@ async def _read_upload_with_limit(
     return b"".join(chunks)
 
 
+async def _queue_zip_ingest_job(
+    *,
+    raw_bytes: bytes,
+    user_id: uuid.UUID,
+    persona_id: uuid.UUID,
+    owner_name: str,
+    background_tasks: BackgroundTasks,
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    dispatcher: IndexingJobDispatcher,
+) -> IndexingJobQueuedResponse:
+    """Schedule background extraction and ``data_warehouse`` persistence for a ZIP."""
+
+    async def _run_zip_ingest() -> dict[str, Any]:
+        async with session_factory() as worker_session:
+            return await ingestion_bridge.ingest_zip_archive(
+                worker_session,
+                zip_bytes=raw_bytes,
+                user_id=user_id,
+                persona_id=persona_id,
+                owner_name=owner_name,
+            )
+
+    return await _enqueue_indexing_job(
+        session=session,
+        background_tasks=background_tasks,
+        dispatcher=dispatcher,
+        session_factory=session_factory,
+        user_id=user_id,
+        persona_id=persona_id,
+        job_type=IndexingJobType.ingest_zip,
+        platform=None,
+        items_total=1,
+        handler=_run_zip_ingest,
+    )
+
+
+def _safe_blob_log_target(raw_url: str) -> str:
+    """Return ``scheme://host/path`` without query parameters or tokens."""
+    parsed = urlparse(raw_url)
+    return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+
+
+def _validate_vercel_blob_url(
+    raw_url: str,
+    *,
+    allow_control_api: bool = False,
+) -> str:
+    """Validate that *raw_url* points strictly to an HTTPS Vercel Blob host.
+
+    Args:
+        raw_url: Candidate blob download or deletion URL.
+        allow_control_api: When ``True``, also permits ``https://vercel.com/api/blob*``
+            control-plane deletion URLs.
+
+    Returns:
+        The validated URL string.
+
+    Raises:
+        HTTPException: If the URL fails SSRF validation rules.
+    """
+    if not raw_url or any(ch.isspace() or ord(ch) < 32 for ch in raw_url):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Vercel Blob URL",
+        )
+
+    parsed = urlparse(raw_url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Vercel Blob URL",
+        )
+
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or "@" in parsed.netloc
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Vercel Blob URL",
+        )
+
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Vercel Blob URL",
+        ) from exc
+
+    if port is not None and port != 443:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Vercel Blob URL",
+        )
+
+    raw_host = parsed.hostname or ""
+    if not raw_host or raw_host.endswith("."):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Vercel Blob URL",
+        )
+
+    hostname = raw_host.lower()
+    try:
+        ipaddress.ip_address(hostname.strip("[]"))
+    except ValueError:
+        pass
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Vercel Blob URL",
+        )
+
+    is_blob_host = (
+        hostname.endswith(_BLOB_HOST_SUFFIX)
+        and hostname != _BLOB_HOST_SUFFIX.lstrip(".")
+        and not hostname.startswith(".")
+        and ".." not in hostname
+    )
+    is_control_api = hostname == "vercel.com" and (
+        parsed.path == "/api/blob" or parsed.path.startswith("/api/blob/")
+    )
+    if not (is_blob_host or (allow_control_api and is_control_api)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Vercel Blob URL",
+        )
+
+    return raw_url
+
+
+async def _download_vercel_blob_zip(blob_url: str, token: str) -> bytes:
+    """Stream a private Vercel Blob ZIP archive into memory up to the byte cap."""
+    query_params = parse_qs(urlparse(blob_url).query, keep_blank_values=True)
+    headers: dict[str, str] = {}
+    if token and "vercel-blob-delegation" not in query_params:
+        headers["Authorization"] = f"Bearer {token}"
+
+    try:
+        async with (
+            httpx.AsyncClient(
+                timeout=httpx.Timeout(120.0, connect=10.0),
+                follow_redirects=False,
+            ) as client,
+            client.stream("GET", blob_url, headers=headers) as response,
+        ):
+            if 300 <= response.status_code < 400:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Blob download URL must not redirect",
+                )
+            if 400 <= response.status_code < 500:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Unable to fetch uploaded ZIP from temporary storage "
+                        f"(HTTP {response.status_code})"
+                    ),
+                )
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Temporary cloud storage returned an upstream error",
+                )
+
+            content_length_raw = response.headers.get("content-length")
+            if content_length_raw is not None:
+                try:
+                    content_length = int(content_length_raw)
+                except ValueError:
+                    content_length = None
+                if content_length is not None and content_length > MAX_ZIP_UPLOAD_BYTES:
+                    raise ArchiveTooLargeError(
+                        "Uploaded ZIP archive exceeds maximum allowed size of "
+                        f"{MAX_ZIP_UPLOAD_BYTES} bytes."
+                    )
+
+            chunks: list[bytes] = []
+            total_read = 0
+            async for chunk in response.aiter_bytes(_ZIP_READ_CHUNK_BYTES):
+                if not chunk:
+                    continue
+                total_read += len(chunk)
+                if total_read > MAX_ZIP_UPLOAD_BYTES:
+                    raise ArchiveTooLargeError(
+                        "Uploaded ZIP archive exceeds maximum allowed size of "
+                        f"{MAX_ZIP_UPLOAD_BYTES} bytes."
+                    )
+                chunks.append(chunk)
+            return b"".join(chunks)
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "Failed to download temporary blob %s: %s",
+            _safe_blob_log_target(blob_url),
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to download uploaded ZIP from temporary cloud storage",
+        ) from exc
+
+
+async def _delete_vercel_blob_object(
+    blob_url: str,
+    delete_url: str | None,
+    token: str,
+) -> None:
+    """Best-effort immediate deletion of a temporary Vercel Blob object."""
+    if not delete_url and not token:
+        return
+    target = delete_url or _BLOB_DELETE_ENDPOINT
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(10.0, connect=5.0),
+            follow_redirects=False,
+        ) as client:
+            if delete_url:
+                resp = await client.delete(delete_url)
+            else:
+                resp = await client.post(
+                    _BLOB_DELETE_ENDPOINT,
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={"urls": [blob_url]},
+                )
+            if resp.status_code >= 400 and resp.status_code != 404:
+                logger.warning(
+                    "Temporary blob cleanup returned HTTP %s for %s",
+                    resp.status_code,
+                    _safe_blob_log_target(target),
+                )
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "Temporary blob cleanup failed for %s: %s",
+            _safe_blob_log_target(target),
+            type(exc).__name__,
+        )
+
+
 @router.post(
     "/zip/upload",
     response_model=IndexingJobQueuedResponse,
@@ -782,27 +1031,70 @@ async def upload_zip_archive(
     except (PersonaNotFoundError, ZipParserError) as exc:
         raise _map_integration_exception(exc) from exc
 
-    async def _run_zip_ingest() -> dict[str, Any]:
-        async with session_factory() as worker_session:
-            return await ingestion_bridge.ingest_zip_archive(
-                worker_session,
-                zip_bytes=raw_bytes,
-                user_id=current_user.id,
-                persona_id=persona_id,
-                owner_name=owner_name,
-            )
-
-    return await _enqueue_indexing_job(
-        session=session,
-        background_tasks=background_tasks,
-        dispatcher=dispatcher,
-        session_factory=session_factory,
+    return await _queue_zip_ingest_job(
+        raw_bytes=raw_bytes,
         user_id=current_user.id,
         persona_id=persona_id,
-        job_type=IndexingJobType.ingest_zip,
-        platform=None,
-        items_total=1,
-        handler=_run_zip_ingest,
+        owner_name=owner_name,
+        background_tasks=background_tasks,
+        session=session,
+        session_factory=session_factory,
+        dispatcher=dispatcher,
+    )
+
+
+@router.post(
+    "/zip/upload-url",
+    response_model=IndexingJobQueuedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def upload_zip_archive_from_blob(
+    payload: ZipBlobUploadRequest,
+    background_tasks: BackgroundTasks,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    session_factory: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_factory)
+    ],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    dispatcher: Annotated[IndexingJobDispatcher, Depends(get_indexing_dispatcher)],
+) -> IndexingJobQueuedResponse:
+    """Download a temporary Vercel Blob ZIP archive, delete the blob, and queue ingest."""
+    try:
+        await verify_persona_ownership(session, current_user.id, payload.persona_id)
+    except PersonaNotFoundError as exc:
+        raise _map_integration_exception(exc) from exc
+
+    blob_url = _validate_vercel_blob_url(payload.blob_url, allow_control_api=False)
+    delete_url = (
+        _validate_vercel_blob_url(payload.delete_url, allow_control_api=True)
+        if payload.delete_url is not None
+        else None
+    )
+
+    token = settings.blob_read_write_token
+    try:
+        raw_bytes = await _download_vercel_blob_zip(blob_url, token)
+    except ZipParserError as exc:
+        raise _map_integration_exception(exc) from exc
+    finally:
+        await _delete_vercel_blob_object(blob_url, delete_url, token)
+
+    if not raw_bytes or not zipfile.is_zipfile(io.BytesIO(raw_bytes)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File must be a valid .zip archive",
+        )
+
+    return await _queue_zip_ingest_job(
+        raw_bytes=raw_bytes,
+        user_id=current_user.id,
+        persona_id=payload.persona_id,
+        owner_name=payload.owner_name,
+        background_tasks=background_tasks,
+        session=session,
+        session_factory=session_factory,
+        dispatcher=dispatcher,
     )
 
 

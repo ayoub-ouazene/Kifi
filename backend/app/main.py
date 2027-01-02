@@ -10,7 +10,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.routers import agents, auth, health, integrations, personas
+from app.dependencies import get_session_factory
+from app.routers import agents, auth, health, integrations, personas, webhooks
 from app.services.indexing_queue import (
     BackgroundTasksIndexingJobDispatcher,
     IndexingJobDispatcher,
@@ -20,6 +21,7 @@ from app.services.state_store import (
     create_state_store,
     resolve_reachable_state_store,
 )
+from app.services.webhook_runtime import WebhookRuntime, build_webhook_runtime
 from db.session import engine
 from rag_bridge import (
     RAGBridgeConfigError,
@@ -47,6 +49,7 @@ def create_app(
     state_store: StateStore | None = None,
     rag_bridge: RAGWebSocketBridge | None = None,
     indexing_dispatcher: IndexingJobDispatcher | None = None,
+    webhook_runtime: WebhookRuntime | None = None,
 ) -> FastAPI:
     """Create and configure the Kifi FastAPI application.
 
@@ -57,6 +60,8 @@ def create_app(
             instance (useful for injecting a test bridge).
         indexing_dispatcher: Optional custom indexing job dispatcher. Defaults
             to FastAPI ``BackgroundTasks`` execution.
+        webhook_runtime: Optional custom :class:`~app.services.webhook_runtime.WebhookRuntime`
+            instance (useful for injecting test doubles).
 
     Returns:
         Configured :class:`fastapi.FastAPI` instance.
@@ -67,6 +72,10 @@ def create_app(
         settings = get_settings()
         owns_store = state_store is None
         owns_bridge = rag_bridge is None
+        owns_webhook_runtime = (
+            webhook_runtime is None
+            and getattr(application.state, "webhook_runtime", None) is None
+        )
         if getattr(application.state, "state_store", None) is None:
             candidate_store = create_state_store(
                 redis_url=settings.redis_url,
@@ -84,9 +93,26 @@ def create_app(
                 logger.warning(
                     "RAG WebSocket bridge did not connect on startup: %s", exc
                 )
+        if owns_webhook_runtime:
+            session_factory = getattr(application.state, "session_factory", None)
+            if session_factory is None:
+                factory_dep = application.dependency_overrides.get(
+                    get_session_factory, get_session_factory
+                )
+                session_factory = factory_dep()
+            application.state.webhook_runtime = build_webhook_runtime(
+                session_factory=session_factory,
+                rag_bridge=application.state.rag_bridge,
+                settings=settings,
+            )
         try:
             yield
         finally:
+            if (
+                owns_webhook_runtime
+                and getattr(application.state, "webhook_runtime", None) is not None
+            ):
+                await application.state.webhook_runtime.close()
             if (
                 owns_bridge
                 and getattr(application.state, "rag_bridge", None) is not None
@@ -114,6 +140,8 @@ def create_app(
     )
     if state_store is not None:
         application.state.state_store = state_store
+    if webhook_runtime is not None:
+        application.state.webhook_runtime = webhook_runtime
     application.state.rag_bridge = (
         rag_bridge if rag_bridge is not None else RAGWebSocketBridge()
     )
@@ -139,6 +167,7 @@ def create_app(
     application.include_router(personas.router)
     application.include_router(integrations.router)
     application.include_router(agents.router)
+    application.include_router(webhooks.router)
     return application
 
 

@@ -1,3 +1,4 @@
+import { upload } from "@vercel/blob/client";
 import { formatApiErrorMessage } from "@/lib/utils";
 import type {
   AutoReplyOverview,
@@ -429,22 +430,83 @@ async function pollIndexingJob(
   throw new ApiError("Timed out waiting for indexing job to finish", 504);
 }
 
-export async function uploadZipApi(
+const BLOB_MULTIPART_THRESHOLD_BYTES = 4 * 1024 * 1024;
+
+function isLocalApiBaseUrl(baseUrl: string): boolean {
+  try {
+    const { hostname } = new URL(baseUrl);
+    return (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "[::1]" ||
+      hostname === "::1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildAuthHeaders(): Record<string, string> {
+  const token = getAccessToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function sanitizeZipFilename(name: string): string {
+  const baseName = name.split(/[/\\]/).pop() ?? "archive.zip";
+  const withoutExt = baseName.replace(/\.zip$/i, "");
+  const cleaned = withoutExt
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^[._-]+|[._-]+$/g, "")
+    .slice(0, 80);
+  return `${cleaned || "archive"}.zip`;
+}
+
+function buildUserZipPathname(userId: string, fileName: string): string {
+  const uniqueId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `kifi-zips/${userId}/${uniqueId}-${sanitizeZipFilename(fileName)}`;
+}
+
+async function isVercelBlobConfigured(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/blob/zip-upload", {
+      method: "GET",
+      cache: "no-store",
+    });
+    if (!res.ok) return false;
+    const data = (await res.json().catch(() => null)) as
+      | { configured?: unknown }
+      | null;
+    return data?.configured === true;
+  } catch {
+    return false;
+  }
+}
+
+async function cleanupTemporaryBlob(
+  pathname: string,
+  authHeaders: Record<string, string>,
+): Promise<void> {
+  try {
+    await fetch(
+      `/api/blob/zip-handoff?pathname=${encodeURIComponent(pathname)}`,
+      {
+        method: "DELETE",
+        credentials: "include",
+        headers: authHeaders,
+      },
+    );
+  } catch {
+    // Best-effort cleanup; ignore network failures.
+  }
+}
+
+async function normalizeZipUploadResult(
   personaId: string,
-  ownerName: string,
-  file: File,
+  res: BackendIndexingJobQueued | ZipUploadResult,
 ): Promise<ZipUploadResult> {
-  const form = new FormData();
-  form.set("persona_id", personaId);
-  form.set("owner_name", ownerName);
-  form.set("file", file);
-  const res = await apiFetch<BackendIndexingJobQueued | ZipUploadResult>(
-    "/api/v1/integrations/zip/upload",
-    {
-      method: "POST",
-      body: form,
-    },
-  );
   if (!("job_id" in res)) {
     return res;
   }
@@ -460,6 +522,109 @@ export async function uploadZipApi(
     messages_saved: Number(result.messages_saved ?? 0),
     warnings,
   };
+}
+
+async function uploadZipMultipart(
+  personaId: string,
+  ownerName: string,
+  file: File,
+): Promise<ZipUploadResult> {
+  const form = new FormData();
+  form.set("persona_id", personaId);
+  form.set("owner_name", ownerName);
+  form.set("file", file);
+  const res = await apiFetch<BackendIndexingJobQueued | ZipUploadResult>(
+    "/api/v1/integrations/zip/upload",
+    {
+      method: "POST",
+      body: form,
+    },
+  );
+  return normalizeZipUploadResult(personaId, res);
+}
+
+async function uploadZipViaVercelBlob(
+  personaId: string,
+  ownerName: string,
+  file: File,
+): Promise<ZipUploadResult> {
+  const me = await getMeApi();
+  const pathname = buildUserZipPathname(me.id, file.name);
+  const authHeaders = buildAuthHeaders();
+  const blob = await upload(pathname, file, {
+    access: "private",
+    handleUploadUrl: "/api/blob/zip-upload",
+    multipart: file.size > BLOB_MULTIPART_THRESHOLD_BYTES,
+    headers: authHeaders,
+  });
+
+  try {
+    const handoffRes = await fetch("/api/blob/zip-handoff", {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders,
+      },
+      body: JSON.stringify({ pathname: blob.pathname }),
+    });
+    if (!handoffRes.ok) {
+      const errBody = (await handoffRes.json().catch(() => ({}))) as {
+        detail?: unknown;
+      };
+      const detail =
+        typeof errBody?.detail === "string"
+          ? errBody.detail
+          : `Failed to prepare cloud ZIP download (${handoffRes.status})`;
+      throw new ApiError(detail, handoffRes.status);
+    }
+
+    const handoff = (await handoffRes.json()) as {
+      downloadUrl: string;
+      deleteUrl: string;
+    };
+
+    const res = await apiFetch<BackendIndexingJobQueued | ZipUploadResult>(
+      "/api/v1/integrations/zip/upload-url",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          persona_id: personaId,
+          owner_name: ownerName,
+          blob_url: handoff.downloadUrl,
+          delete_url: handoff.deleteUrl,
+        }),
+      },
+    );
+    return await normalizeZipUploadResult(personaId, res);
+  } catch (err) {
+    await cleanupTemporaryBlob(blob.pathname, authHeaders);
+    throw err;
+  }
+}
+
+export async function uploadZipApi(
+  personaId: string,
+  ownerName: string,
+  file: File,
+): Promise<ZipUploadResult> {
+  const isOverFourMb = file.size > BLOB_MULTIPART_THRESHOLD_BYTES;
+  const isLocalBackend = isLocalApiBaseUrl(API_BASE_URL);
+
+  if (isOverFourMb || !isLocalBackend) {
+    const configured = await isVercelBlobConfigured();
+    if (configured) {
+      return uploadZipViaVercelBlob(personaId, ownerName, file);
+    }
+    if (isOverFourMb && !isLocalBackend) {
+      throw new ApiError(
+        "Cloud ZIP upload storage is not configured on this server for files over 4 MB.",
+        503,
+      );
+    }
+  }
+
+  return uploadZipMultipart(personaId, ownerName, file);
 }
 
 export async function listConversationsApi(

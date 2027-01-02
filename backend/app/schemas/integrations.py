@@ -147,6 +147,15 @@ class ZipUploadResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class ZipBlobUploadRequest(BaseModel):
+    """Request body for ``POST /api/v1/integrations/zip/upload-url``."""
+
+    persona_id: uuid.UUID
+    owner_name: str = Field(min_length=1, max_length=255)
+    blob_url: str = Field(min_length=1, max_length=4096)
+    delete_url: str | None = Field(default=None, max_length=4096)
+
+
 class WarehouseConversationSummary(BaseModel):
     """Summary of a cleaned conversation stored in PostgreSQL ``data_warehouse``."""
 
