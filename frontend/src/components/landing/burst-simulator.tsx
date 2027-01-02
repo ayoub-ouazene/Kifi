@@ -51,6 +51,7 @@ export function BurstSimulator() {
       timers.push(window.setTimeout(() => setStage(4), 1750)); // debounce pulse
       timers.push(window.setTimeout(() => setStage(5), 3150)); // first bubble
       timers.push(window.setTimeout(() => setStage(6), 3750)); // second bubble
+      timers.push(window.setTimeout(() => setCycle((c) => c + 1), 7250));
     } else {
       timers.push(window.setTimeout(() => setStage(1), 350)); // "سلام خويا"
       timers.push(window.setTimeout(() => setStage(2), 920)); // "b3atli CCP..."
@@ -60,6 +61,14 @@ export function BurstSimulator() {
 
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [mode, cycle]);
+
+  // Auto-loop escalation mode as well, pausing cleanly after interactive clicks.
+  useEffect(() => {
+    if (mode !== "escalate") return;
+    const delay = escAction === "none" ? 7250 : 3200;
+    const timer = window.setTimeout(() => setCycle((c) => c + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [mode, cycle, escAction]);
 
   const incoming = mode === "normal" ? NORMAL_INCOMING : ESCALATE_INCOMING;
 
