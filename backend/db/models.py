@@ -318,6 +318,7 @@ class Persona(Base):
         user: Parent ``User`` relationship.
         accounts: Connected source accounts linked to this persona.
         behavioral_rules: Configurable behavioral and negative constraints.
+        privacy_settings: One-to-one privacy guard toggles for this persona.
     """
 
     __tablename__ = "personas"
@@ -388,6 +389,13 @@ class Persona(Base):
     behavioral_rules: Mapped[list["BehavioralRule"]] = relationship(
         "BehavioralRule",
         back_populates="persona",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    privacy_settings: Mapped["PersonaPrivacySettings | None"] = relationship(
+        "PersonaPrivacySettings",
+        back_populates="persona",
+        uselist=False,
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
@@ -586,6 +594,7 @@ class BehavioralRule(Base):
     __table_args__ = (
         Index("ix_behavioral_rules_persona_id", "persona_id"),
         Index("ix_behavioral_rules_persona_type", "persona_id", "rule_type"),
+        Index("ix_behavioral_rules_persona_priority", "persona_id", "priority"),
     )
 
     def __repr__(self) -> str:
@@ -597,6 +606,82 @@ class BehavioralRule(Base):
         return (
             f"<BehavioralRule id={self.id} persona_id={self.persona_id}"
             f" rule_type={self.rule_type} is_active={self.is_active}>"
+        )
+
+
+class PersonaPrivacySettings(Base):
+    """One-to-one privacy guard settings attached to a persona.
+
+    Attributes:
+        persona_id: UUID primary key and FK to ``personas.id`` (cascade-deleted).
+        never_mention_legal_name: Prevent disclosing the owner's legal name.
+        never_share_location: Prevent disclosing home or delivery locations.
+        never_share_phone_numbers: Prevent disclosing personal phone numbers.
+        never_share_links: Prevent sharing external URLs or links.
+        created_at: Row creation timestamp (UTC).
+        updated_at: Row last-update timestamp (UTC).
+        persona: Parent ``Persona`` relationship.
+    """
+
+    __tablename__ = "persona_privacy_settings"
+
+    persona_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("personas.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    never_mention_legal_name: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
+    never_share_location: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
+    never_share_phone_numbers: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
+    never_share_links: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_now,
+        onupdate=_now,
+    )
+
+    persona: Mapped["Persona"] = relationship(
+        "Persona",
+        back_populates="privacy_settings",
+    )
+
+    def __repr__(self) -> str:
+        """Return a developer-readable representation.
+
+        Returns:
+            String with persona_id and privacy flags.
+        """
+        return (
+            f"<PersonaPrivacySettings persona_id={self.persona_id}"
+            f" legal_name={self.never_mention_legal_name}"
+            f" location={self.never_share_location}"
+            f" phone={self.never_share_phone_numbers}"
+            f" links={self.never_share_links}>"
         )
 
 
