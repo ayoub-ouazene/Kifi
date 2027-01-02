@@ -154,38 +154,17 @@ async def test_google_oauth_login_and_callback(api_ctx):
 
 
 @pytest.mark.asyncio
-@respx.mock
-async def test_meta_oauth_without_email(api_ctx):
+async def test_meta_sso_routes_disabled(api_ctx):
     client = api_ctx["client"]
 
     login_resp = await client.get("/auth/meta/login", follow_redirects=False)
-    assert login_resp.status_code == 302
-    state_cookie = login_resp.cookies.get("oauth_state")
-    assert state_cookie
-
-    respx.get("https://graph.facebook.com/v20.0/oauth/access_token").mock(
-        return_value=httpx.Response(200, json={"access_token": "meta-secret-tok"})
-    )
-    respx.get("https://graph.facebook.com/v20.0/me").mock(
-        return_value=httpx.Response(
-            200, json={"id": "meta-user-99", "name": "Meta Only"}
-        )
-    )
-
     cb_resp = await client.get(
         "/auth/meta/callback",
-        params={"code": "meta-code", "state": state_cookie},
-        cookies={"oauth_state": state_cookie},
+        params={"code": "meta-code", "state": "meta-state"},
         follow_redirects=False,
     )
-    assert cb_resp.status_code == 302
-    jwt_cookie = cb_resp.cookies.get("access_token")
-    assert jwt_cookie
-
-    me = await client.get("/me", cookies={"access_token": jwt_cookie})
-    assert me.status_code == 200
-    assert me.json()["email"] is None
-    assert me.json()["auth_provider"] == "meta"
+    assert login_resp.status_code == 404
+    assert cb_resp.status_code == 404
 
 
 @pytest.mark.asyncio

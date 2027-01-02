@@ -79,7 +79,6 @@
 | Instagram | `GET/POST https://kifi-backend.vercel.app/webhooks/meta/instagram` | `object == "instagram"`, `messages`, `v27.0`, **Include Values ON** | `Ayoub` |
 | WhatsApp Business | `GET/POST https://kifi-backend.vercel.app/webhooks/meta/whatsapp` | `object == "whatsapp_business_account"`, `messages`, `v27.0`, **Include Values ON** | `Ayoub` |
 | Google OAuth Callback | `https://kifi-dz.vercel.app/auth/google/callback` | Google Cloud Console (`GOOGLE_REDIRECT_URI`, routed by frontend to backend) | `Ayoub` |
-| Meta OAuth Callback | `https://kifi-dz.vercel.app/auth/meta/callback` | Meta App Dashboard (`META_REDIRECT_URI`, routed by frontend to backend) | `Ayoub` |
 
 ### Meta App Dashboard → Settings → Basic & Review
 - [ ] **Privacy Policy URL:** live HTTPS plain HTML page with no login wall or cookie blocker (`Needs Legal` / `Ayoub`).
@@ -110,7 +109,7 @@
 - [ ] **1.** Legal/policy URLs live over HTTPS (Privacy Policy, Terms, Data Deletion) (`Needs Legal` / `Ayoub`).
 - [ ] **2.** Production PostgreSQL (Neon), private Vercel Blob (`BLOB_READ_WRITE_TOKEN` on `kifi-dz`), hosted Redis (`REDIS_URL` recommended), and secret manager values provisioned (`Ayoub`).
 - [ ] **3.** Backend deployed on `https://kifi-backend.vercel.app` with `TELEGRAM_TRANSPORT=webhook`, `TELEGRAM_DELETE_WEBHOOK_ON_SHUTDOWN=false`, `TELEGRAM_DROP_PENDING_UPDATES=false` (`Ayoub`).
-- [ ] **4.** Configure all 3 Meta webhook URLs (`https://kifi-backend.vercel.app/webhooks/meta/{messenger,instagram,whatsapp}`) and OAuth redirect URIs (`https://kifi-dz.vercel.app/auth/{google,meta}/callback`) (`Ayoub`).
+- [ ] **4.** Configure all 3 Meta webhook URLs (`https://kifi-backend.vercel.app/webhooks/meta/{messenger,instagram,whatsapp}`) and Google OAuth redirect URI (`https://kifi-dz.vercel.app/auth/google/callback`) (`Ayoub`).
 - [ ] **5.** Run `uv run python -m scripts.manage_telegram_webhooks --bot both set` once the webhook backend deployment is live (`Ayoub`).
 - [ ] **6.** Run `uv run python -m scripts.manage_telegram_webhooks --bot both status` and verify non-empty `url`, `pending_update_count=0`, and `last_error_message=None` (`Ayoub`).
 - [ ] **7.** Smoke test **every active channel** (1 inbound DM + 1 auto-reply + 1 escalation `Take Over` / `Approve`): Telegram Auto-Reply + Escalation, Facebook Messenger, Instagram, and WhatsApp (`Ayoub`).

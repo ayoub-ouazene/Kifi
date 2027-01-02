@@ -65,9 +65,8 @@ class Settings:
         google_client_id: Google OAuth client ID.
         google_client_secret: Google OAuth client secret.
         google_redirect_uri: Registered Google OAuth callback URI.
-        meta_app_id: Meta OAuth app ID.
-        meta_app_secret: Meta OAuth app secret.
-        meta_redirect_uri: Registered Meta OAuth callback URI.
+        meta_app_id: Meta Business App ID for messaging/webhooks.
+        meta_app_secret: Meta Business App secret for webhook HMAC signatures.
         llm_base_url: Base URL for the OpenAI-compatible LLM API.
         llm_api_key: API key for the LLM provider.
         llm_model: Default chat completion model name.
@@ -92,7 +91,6 @@ class Settings:
     google_redirect_uri: str | None
     meta_app_id: str | None
     meta_app_secret: str | None
-    meta_redirect_uri: str | None
     llm_base_url: str
     llm_api_key: str
     llm_model: str
@@ -145,7 +143,6 @@ def get_settings() -> Settings:
         google_redirect_uri=os.getenv("GOOGLE_REDIRECT_URI") or None,
         meta_app_id=os.getenv("META_APP_ID") or None,
         meta_app_secret=os.getenv("META_APP_SECRET") or None,
-        meta_redirect_uri=os.getenv("META_REDIRECT_URI") or None,
         llm_base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
         .strip()
         .rstrip("/"),

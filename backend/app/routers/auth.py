@@ -1,7 +1,7 @@
-"""Authentication routes: JWT email/password auth and Google/Meta OAuth."""
+"""Authentication routes: JWT email/password auth and Google OAuth."""
 
 import logging
-from typing import Annotated, Literal
+from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -37,7 +37,6 @@ from app.services.user_service import (
 )
 from auth import (
     GoogleOAuth,
-    MetaOAuth,
     TokenExchangeError,
     generate_state,
     verify_state,
@@ -54,40 +53,21 @@ _OAUTH_STATE_TTL_SECONDS = 600
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
-def _build_oauth_client(
-    provider: Literal["google", "meta"],
-    settings: Settings,
-) -> GoogleOAuth | MetaOAuth:
-    """Instantiate the existing Google or Meta OAuth client from env settings."""
-    if provider == "google":
-        if (
-            not settings.google_client_id
-            or not settings.google_client_secret
-            or not settings.google_redirect_uri
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Google OAuth is not configured on the server",
-            )
-        return GoogleOAuth(
-            client_id=settings.google_client_id,
-            client_secret=settings.google_client_secret,
-            redirect_uri=settings.google_redirect_uri,
-        )
-
+def _build_google_oauth_client(settings: Settings) -> GoogleOAuth:
+    """Instantiate the Google OAuth client from env settings."""
     if (
-        not settings.meta_app_id
-        or not settings.meta_app_secret
-        or not settings.meta_redirect_uri
+        not settings.google_client_id
+        or not settings.google_client_secret
+        or not settings.google_redirect_uri
     ):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Meta OAuth is not configured on the server",
+            detail="Google OAuth is not configured on the server",
         )
-    return MetaOAuth(
-        app_id=settings.meta_app_id,
-        app_secret=settings.meta_app_secret,
-        redirect_uri=settings.meta_redirect_uri,
+    return GoogleOAuth(
+        client_id=settings.google_client_id,
+        client_secret=settings.google_client_secret,
+        redirect_uri=settings.google_redirect_uri,
     )
 
 
@@ -98,12 +78,9 @@ def _oauth_error_response(status_code: int, detail: str) -> JSONResponse:
     return error_response
 
 
-def _start_oauth_login(
-    provider: Literal["google", "meta"],
-    settings: Settings,
-) -> RedirectResponse:
-    """Generate state, store it in an HttpOnly cookie, and redirect to the provider."""
-    client = _build_oauth_client(provider, settings)
+def _start_google_login(settings: Settings) -> RedirectResponse:
+    """Generate state, store it in an HttpOnly cookie, and redirect to Google."""
+    client = _build_google_oauth_client(settings)
     state = generate_state()
     login_url = client.get_login_url(state)
 
@@ -120,8 +97,7 @@ def _start_oauth_login(
     return redirect
 
 
-async def _handle_oauth_callback(
-    provider: Literal["google", "meta"],
+async def _handle_google_callback(
     request: Request,
     code: str | None,
     state: str | None,
@@ -133,7 +109,7 @@ async def _handle_oauth_callback(
     saved_state = request.cookies.get(_OAUTH_STATE_COOKIE)
 
     if error:
-        logger.warning("OAuth provider %s returned an error parameter", provider)
+        logger.warning("OAuth provider google returned an error parameter")
         return _oauth_error_response(
             status.HTTP_400_BAD_REQUEST,
             "OAuth authorization was denied or failed",
@@ -151,11 +127,11 @@ async def _handle_oauth_callback(
             "Provider did not return an authorization code",
         )
 
-    client = _build_oauth_client(provider, settings)
+    client = _build_google_oauth_client(settings)
     try:
         profile = await client.get_user_profile(code)
     except (TokenExchangeError, httpx.HTTPError):
-        logger.warning("OAuth token/profile exchange failed for provider %s", provider)
+        logger.warning("OAuth token/profile exchange failed for provider google")
         return _oauth_error_response(
             status.HTTP_502_BAD_GATEWAY,
             "OAuth authentication failed",
@@ -314,7 +290,7 @@ async def google_login(
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> RedirectResponse:
     """Initiate Google OAuth 2.0 login with CSRF state cookie."""
-    return _start_oauth_login("google", settings)
+    return _start_google_login(settings)
 
 
 @router.get("/auth/google/callback")
@@ -327,29 +303,4 @@ async def google_callback(
     error: Annotated[str | None, Query()] = None,
 ) -> Response:
     """Handle Google OAuth 2.0 callback and authenticate the user."""
-    return await _handle_oauth_callback(
-        "google", request, code, state, error, session, settings
-    )
-
-
-@router.get("/auth/meta/login")
-async def meta_login(
-    settings: Annotated[Settings, Depends(get_app_settings)],
-) -> RedirectResponse:
-    """Initiate Meta (Facebook) OAuth 2.0 login with CSRF state cookie."""
-    return _start_oauth_login("meta", settings)
-
-
-@router.get("/auth/meta/callback")
-async def meta_callback(
-    request: Request,
-    session: Annotated[AsyncSession, Depends(get_db)],
-    settings: Annotated[Settings, Depends(get_app_settings)],
-    code: Annotated[str | None, Query()] = None,
-    state: Annotated[str | None, Query()] = None,
-    error: Annotated[str | None, Query()] = None,
-) -> Response:
-    """Handle Meta (Facebook) OAuth 2.0 callback and authenticate the user."""
-    return await _handle_oauth_callback(
-        "meta", request, code, state, error, session, settings
-    )
+    return await _handle_google_callback(request, code, state, error, session, settings)

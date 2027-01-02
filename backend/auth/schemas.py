@@ -6,22 +6,21 @@ from pydantic import BaseModel, Field
 
 
 class OAuthUserProfile(BaseModel):
-    """Normalized identity data returned by a supported OAuth provider.
+    """Normalized identity data returned by Google OAuth.
 
     Attributes:
-        provider: Provider identifier, either ``"google"`` or ``"meta"``.
-        provider_user_id: Stable provider-issued user identifier. Google maps
-            its ``sub`` claim here; Meta maps its ``id`` field here.
-        email: Provider email address when available. Meta may omit this value.
+        provider: Provider identifier (``"google"``).
+        provider_user_id: Stable provider-issued user identifier (Google ``sub``).
+        email: Provider email address when available.
         name: Provider display name when available.
         avatar_url: Provider-hosted profile image URL when available.
     """
 
-    provider: Literal["google", "meta"] = Field(
-        description="OAuth provider identifier: 'google' or 'meta'."
+    provider: Literal["google"] = Field(
+        description="OAuth provider identifier ('google')."
     )
     provider_user_id: str = Field(
-        description="Stable provider user ID (Google sub or Meta id)."
+        description="Stable provider user ID (Google sub claim)."
     )
     email: str | None = Field(
         default=None, description="Provider email address, if available."

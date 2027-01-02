@@ -15,22 +15,20 @@
 
 ---
 
-## 1. Google & Meta OAuth 2.0 (`backend/auth/`)
+## 1. Google OAuth 2.0 (`backend/auth/`)
 
-`backend/auth/` is a standalone, framework-agnostic OAuth 2.0 client package. It contains no FastAPI routes, database queries, or session/JWT logic.
+`backend/auth/` is a standalone, framework-agnostic OAuth 2.0 client package for Google user sign-in (Meta user SSO was removed; the Meta app is used exclusively for Messenger, Instagram, and WhatsApp channels/webhooks). It contains no FastAPI routes, database queries, or session/JWT logic.
 
 ### Required Routes
 
 - `GET /auth/google/login`
 - `GET /auth/google/callback`
-- `GET /auth/meta/login`
-- `GET /auth/meta/callback`
 
 ### Flow & Security Rules
 
-1. Configure `GoogleOAuth` / `MetaOAuth` from environment variables (`GOOGLE_*`, `META_*`). Never expose client secrets or commit `.env`.
+1. Configure `GoogleOAuth` from environment variables (`GOOGLE_*`). Never expose client secrets or commit `.env`.
 2. On `/login`:
-   - Validate provider is `"google"` or `"meta"`.
+   - Validate provider is `"google"`.
    - Call `state = generate_state()`.
    - Store `state` in a short-lived, `httponly=True`, `secure=True`, `samesite="lax"` cookie (`max_age=600`) or server-side session.
    - Redirect to `client.get_login_url(state)`.
@@ -45,15 +43,13 @@
 ### Example Route Pseudocode
 
 ```python
-from auth import GoogleOAuth, MetaOAuth, generate_state, verify_state
+from auth import GoogleOAuth, generate_state, verify_state
 from auth.exceptions import InvalidStateError, OAuthError, TokenExchangeError
 
 
 def get_client(provider: str):
     if provider == "google":
         return GoogleOAuth(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI)
-    if provider == "meta":
-        return MetaOAuth(META_APP_ID, META_APP_SECRET, META_REDIRECT_URI)
     raise ValueError("Unsupported OAuth provider")
 
 
@@ -597,7 +593,7 @@ Inside `TelegramEscalationBot`'s `on_escalation_action(result)` callback, load t
 | Variable | Module | Description |
 |---|---|---|
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` | `auth` | Google OAuth 2.0 credentials |
-| `META_APP_ID` / `META_APP_SECRET` / `META_REDIRECT_URI` | `auth` / `live_adapters` | Meta OAuth 2.0 credentials & webhook HMAC-SHA256 secret |
+| `META_APP_ID` / `META_APP_SECRET` | `app` / `live_adapters` | Meta Business App credentials & webhook HMAC-SHA256 secret (messaging/webhooks only) |
 | `PUBLIC_BASE_URL` | `live_adapters` | Public HTTPS base URL (`ngrok` in local dev, API domain in prod) |
 | `META_MESSENGER_WEBHOOK_URL` / `META_INSTAGRAM_WEBHOOK_URL` / `META_WHATSAPP_WEBHOOK_URL` | `live_adapters` | Copy-paste URLs for Meta's 3 webhook panels (auto-derived from `PUBLIC_BASE_URL` when blank) |
 | `META_WEBHOOK_VERIFY_TOKEN` | `live_adapters` | Shared secret verified on all 3 `GET /webhooks/meta/{platform}` challenges |
